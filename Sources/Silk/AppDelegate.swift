@@ -27,8 +27,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillFinishLaunching(_ notification: Notification) {
         DebugHooks.log("开始启动")
         NSApp.mainMenu = MainMenu.make(recentMenu: recentItems.makeMenu())
+        NotificationCenter.default.addObserver(self, selector: #selector(configChanged),
+                                               name: .silkConfigDidChange, object: ConfigStore.shared)
+        ConfigStore.shared.start()
         NSApp.windowsMenu = NSApp.mainMenu?.item(withTitle: "窗口")?.submenu
     }
+
+    @objc private func configChanged() {
+        NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "配置问题…")?.isHidden = ConfigStore.shared.issues.isEmpty
+    }
+
+    @objc func openConfig(_ sender: Any?) { ConfigStore.shared.openConfig() }
+    @objc func reloadConfig(_ sender: Any?) { ConfigStore.shared.reload(manual: true) }
+    @objc func viewDefaults(_ sender: Any?) { ConfigStore.shared.openDefaults() }
+    @objc func configIssues(_ sender: Any?) { ConfigStore.shared.showIssues() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DebugHooks.installIfNeeded()

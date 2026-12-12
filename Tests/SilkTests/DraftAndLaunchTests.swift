@@ -62,9 +62,12 @@ import Testing
     }
 
     @Test func 屏幕放不下默认大小时_缩到可用区域里再居中() throws {
-        let area = try #require(NSScreen.main?.visibleFrame)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: area.width * 2, height: area.height * 2), styleMask: [.titled], backing: .buffered, defer: true)
+        let size = try #require(NSScreen.screens.map { $0.visibleFrame.size }.max { $0.width < $1.width })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2), styleMask: [.titled], backing: .buffered, defer: true)
+        // 多屏时，跨屏的大窗口可能落在另一块屏幕上。按居中前所在的屏幕验算。
+        let area = try #require((window.screen ?? NSScreen.main)?.visibleFrame)
         WorkspaceWindowController.centerOnScreen(window)
+        #expect(abs(window.frame.midY - area.midY) <= 1)
         #expect(window.frame.width <= area.width && window.frame.height <= area.height)
         #expect(abs(window.frame.midX - area.midX) <= 1)
     }

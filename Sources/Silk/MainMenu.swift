@@ -34,6 +34,13 @@ enum MainMenu {
         menu.addItem(item("关于 Silk", #selector(AppDelegate.showAbout(_:))))
         menu.addItem(item("检查更新…", #selector(AppDelegate.checkForUpdates(_:))))
         menu.addItem(.separator())
+        menu.addItem(item("打开配置文件", #selector(AppDelegate.openConfig(_:)), ","))
+        menu.addItem(item("重新载入配置", #selector(AppDelegate.reloadConfig(_:)), "<"))
+        menu.addItem(item("查看默认配置", #selector(AppDelegate.viewDefaults(_:))))
+        let issues = item("配置问题…", #selector(AppDelegate.configIssues(_:)))
+        issues.isHidden = true
+        menu.addItem(issues)
+        menu.addItem(.separator())
         menu.addItem(item("设为默认 Markdown 打开方式", #selector(AppDelegate.makeDefaultMarkdownApp(_:))))
         menu.addItem(.separator())
         let services = NSMenuItem(title: "服务", action: nil, keyEquivalent: "")

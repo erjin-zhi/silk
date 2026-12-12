@@ -1,0 +1,26 @@
+# ───── 引用其他配置文件（第 3.4 节）─────
+# config-file = ["secrets.toml", "?styles.toml"]
+
+# ───── 显示 ─────
+mode = "last"              # 打开文档时的模式：last 沿用上次 / read 阅读 / split 对照 / source 源码
+appearance = "system"      # 外观：system 跟随系统 / light 浅色 / dark 深色。导出和打印始终用浅色
+zoom = 1.0                 # 整体缩放，取 0.75 0.85 0.92 1 1.1 1.2 1.35 1.5 1.75 2 之一
+editor-font-size = 15      # 编辑区字号，11–28
+editor-font = ""           # 编辑区字体名，例如 "JetBrains Mono"；空 = 系统等宽字体
+
+# ───── 最近打开 ─────
+[recent]
+folders = 5                # 保留几个文件夹，0–30，0 = 不显示
+files = 10                 # 保留几个文件，0–30
+
+# ───── 链接 ─────
+[link]
+markdown = "silk"          # 指向 Markdown 文件的链接：silk 在 Silk 里打开 / system 交给默认应用
+file = "system"            # 指向其他本地文件：system 用默认应用打开 / finder 在 Finder 中显示
+browser = ""               # 网页链接用哪个浏览器：应用名（"Google Chrome"）或 bundle id；空 = 系统默认
+
+# ───── 导出图片 ─────
+[image-export]
+template = ""              # 默认模板名；空 = 上次用的
+format = "png"             # png / jpeg
+builtin-templates = true   # false = 不要内置模板，只用下面自己写的
