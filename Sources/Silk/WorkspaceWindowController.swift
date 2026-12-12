@@ -351,11 +351,20 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             guard let self, self.docView.fileURL == file, window.attachedSheet == nil else { return }
             do {
                 let sheet = makeSheet(try result.get(), name, directory)
+                sheet.preferredContentSize = Self.exportSheetSize(
+                    in: window.contentLayoutRect.size, minimum: sheet.view.frame.size)
                 window.contentViewController?.presentAsSheet(sheet)
             } catch {
                 self.showError(error)
             }
         }
+    }
+
+    /// 导出预览框随窗口放大，四周留出边距；窗口较小时不低于弹窗自身的默认尺寸。
+    static func exportSheetSize(in content: NSSize, minimum: NSSize) -> NSSize {
+        let width = min(max(content.width * 0.72, minimum.width), 900)
+        let height = min(max(content.height - 60, minimum.height), 1000)
+        return NSSize(width: width, height: height)
     }
 
     @objc func exportHTML(_ sender: Any?) {
