@@ -51,7 +51,7 @@ import Testing
     @Test func corporateReportKeepsStickerOutsideContent() async throws {
         let html = document("<div class='blk'><p>汇报</p></div>")
         let report = try await ImageExport.render(html: html, template: template("report"))
-        let corporate = try await ImageExport.render(html: html, template: template("xingtujing"))
+        let corporate = try await ImageExport.render(html: html, template: template("xintujing-report"))
         #expect(corporate.height > report.height + 140)
         let pixels = NSBitmapImageRep(cgImage: corporate)
         // 文字行高有小数，整张图向上取整后，页尾分隔线可能相差一两个像素。
@@ -63,7 +63,7 @@ import Testing
     @Test func bandKeepsHeaderStickerAboveContent() async throws {
         let dir = TempDir()
         dir.write("band.json", ##"{"id":"band","name":"色带","layout":"report","decoration":"band","headerSticker":"top.png","colors":{"accent":"#0054FF"}}"##)
-        try FileManager.default.copyItem(at: ImageTemplateLibrary.standard.bundled.appending(path: "xiaoxin.png"),
+        try FileManager.default.copyItem(at: ImageTemplateLibrary.standard.bundled.appending(path: "xiaoxin-jump.png"),
                                          to: dir.url.appending(path: "top.png"))
         let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
         let band = try #require(library.load().templates.first { $0.id == "band" })

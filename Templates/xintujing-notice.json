@@ -1,0 +1,21 @@
+{
+  "id": "xintujing-notice",
+  "name": "新途径·通知",
+  "order": 33,
+  "layout": "report",
+  "decoration": "band",
+  "headerSticker": "xiaoxin-jump.png",
+  "fontSize": 18,
+  "lineHeight": 1.76,
+  "padding": 48,
+  "colors": {
+    "text": "#1F2F4A",
+    "secondary": "#52637D",
+    "heading": "#0B2257",
+    "accent": "#0054FF",
+    "link": "#0054FF",
+    "line": "#DCE6FA",
+    "fill": "#EEF4FF",
+    "highlight": "#FFE58F"
+  }
+}

@@ -2,10 +2,15 @@
 
 在「文件 → 导出 → 图片…」中选模板，滚动查看全文，存成 PNG、JPEG 或直接拷贝。下面的缩略图来自 Silk 实际导出，周报数字仅用于展示排版。
 
-| [专业汇报](report.json) | [星途径](xingtujing.json) |
+| [专业汇报](report.json) | [新途径·汇报](xintujing-report.json) |
 | --- | --- |
-| [![专业汇报预览](Previews/report.png)](Previews/report.png) | [![星途径预览](Previews/xingtujing.png)](Previews/xingtujing.png) |
-| 白底、墨色标题和钢蓝小标题 | 企业蓝 `#0054FF` 和页尾[小新贴纸](xiaoxin.png)，无 Logo |
+| [![专业汇报预览](Previews/report.png)](Previews/report.png) | [![新途径·汇报预览](Previews/xintujing-report.png)](Previews/xintujing-report.png) |
+| 白底、墨色标题和钢蓝小标题 | 企业蓝 `#0054FF`，页尾[小新指引贴纸](xiaoxin-guide.png)，无 Logo |
+
+| [新途径·卡片](xintujing-card.json) | [新途径·通知](xintujing-notice.json) |
+| --- | --- |
+| [![新途径·卡片预览](Previews/xintujing-card.png)](Previews/xintujing-card.png) | [![新途径·通知预览](Previews/xintujing-notice.png)](Previews/xintujing-notice.png) |
+| 浅蓝渐变卡片，页尾[小新抱心贴纸](xiaoxin-heart.png)，无 Logo | 顶部企业蓝色带，右上角[小新跳跃贴纸](xiaoxin-jump.png)，无 Logo |
 
 | [雾蓝](mist.json) | [暖笺](paper.json) | [素白](plain.json) |
 | --- | --- | --- |
@@ -49,11 +54,11 @@
 | `lineHeight` | 行高倍数 1.4–2.2，默认 1.78 |
 | `padding` | 正文左右内边距 24–80 px，默认 52 |
 | `colors` | 颜色值用 `#RRGGBB`。正文 `text`、次要文字 `secondary`、标题 `heading`、强调色 `accent`、链接 `link`、分隔线 `line`、底纹 `fill`、高亮 `highlight`、纸面 `paper`、卡片渐变 `frameStart` / `frameMiddle` / `frameEnd` |
-| `sticker` | 同目录的 PNG 文件名，例如 `xiaoxin.png`。贴纸在右下方单独占一行，删除该字段即可隐藏 |
+| `sticker` | 同目录的 PNG 文件名，例如 `xiaoxin-guide.png`。贴纸在右下方单独占一行，删除该字段即可隐藏 |
 | `headerSticker` | 同目录的 PNG 文件名。贴纸放在页面右上角，正文整体下移让开；和 `band` 搭配时跨在色带下沿 |
 
 ## 随应用分发
 
 把新的 JSON 和配套 PNG 加到仓库的 `Templates/` 顶层，再运行 `scripts/build-app.sh`。打包只复制顶层的配置和贴纸，预览图放在 `Previews/` 下。移出顶层的模板不会进入下一次构建。模板配置不执行脚本，也不接受任意 HTML 或 CSS。
 
-模板文件使用 UTF-8 编码，单个 JSON 最大 128 KiB，单张贴纸最大 16 MiB。请使用普通文件，避免符号链接。星途径模板使用的小新是基于标准形象制作的衍生贴纸。
+模板文件使用 UTF-8 编码，单个 JSON 最大 128 KiB，单张贴纸最大 16 MiB。请使用普通文件，避免符号链接。新途径模板使用的小新都是基于标准形象制作的衍生贴纸。
