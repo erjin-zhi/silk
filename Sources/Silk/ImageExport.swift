@@ -14,11 +14,12 @@ enum ImageExport {
     }
 
     enum Failure: LocalizedError {
-        case tooTall, rendering, encoding
+        case tooTall, pdfTooTall, rendering, encoding
 
         var errorDescription: String? {
             switch self {
             case .tooTall: "文档过长，无法生成单张图片。请分段导出，或改用 PDF。"
+            case .pdfTooTall: "文档太长，整页 PDF 放不下，请改用 A4 分页"
             case .rendering: "无法生成图片，请重新导出。"
             case .encoding: "无法写入图片数据。"
             }
@@ -26,16 +27,47 @@ enum ImageExport {
     }
 
     static let width = 720
+    private static let maxBitmapHeight = 32768
+    private static let maxPageHeight = 14400
 
     /// 限制位图的最大边和内存占用。普通文档以 2 倍清晰度输出，长文保留完整内容。
     static func scale(forHeight height: Int) throws -> Int {
         guard height > 0 else { throw Failure.rendering }
-        guard height <= 32768 else { throw Failure.tooTall }
+        guard height <= maxBitmapHeight else { throw Failure.tooTall }
         return height <= 16384 ? 2 : 1
     }
 
     @MainActor
     static func render(html: String, template: ImageTemplate) async throws -> CGImage {
+        let (data, height) = try await layoutPDF(html: html, template: template, forBitmap: true)
+        return try await rasterize(data, height: height, scale: scale(forHeight: height))
+    }
+
+    /// PDF 必须是一整页。只有转位图时才能接受 WebKit 分页，再由 rasterize 拼回。
+    @MainActor
+    static func layoutPDF(
+        html: String, template: ImageTemplate, forBitmap: Bool = false
+    ) async throws -> (data: Data, height: Int) {
+        try Task.checkCancellation()
+        let renderer = PrintRenderer()
+        let web = renderer.webView
+        web.setFrameSize(NSSize(width: width, height: 900))
+        try await renderer.load(html)
+        let height = try await apply(template, to: web)
+        if !forBitmap && height > maxPageHeight { throw Failure.pdfTooTall }
+        guard height <= maxBitmapHeight else { throw Failure.tooTall }
+
+        // 用网页坐标绘制整篇，避开打印机的纸张分页和显示器的缩放比例。
+        let config = WKPDFConfiguration()
+        config.rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let data = try await web.pdf(configuration: config)
+        try Task.checkCancellation()
+        return (data, height)
+    }
+
+    /// 图片、整页 PDF 和 A4 分页共享同一份样式、贴纸和宽表格处理。
+    @MainActor
+    static func apply(_ template: ImageTemplate, to web: WKWebView) async throws -> Int {
         try Task.checkCancellation()
         guard let resources = Resources.previewDirectory else { throw Failure.rendering }
         let css = try String(contentsOf: resources.appending(path: "image.css"), encoding: .utf8)
@@ -44,24 +76,13 @@ enum ImageExport {
         }
         let sticker = try asset(template.sticker)
         let headerSticker = try asset(template.headerSticker)
-        let renderer = PrintRenderer()
-        let web = renderer.webView
-        web.setFrameSize(NSSize(width: width, height: 900))
-        try await renderer.load(html)
-        try Task.checkCancellation()
         let value = try await web.callAsyncJavaScript(layout, arguments: [
             "css": css, "variables": template.variables, "sticker": sticker, "headerSticker": headerSticker,
             "layout": template.layout, "art": template.decoration, "font": template.font,
         ], contentWorld: .defaultClient)
-        guard let height = value as? Int else { throw Failure.rendering }
-        let scale = try scale(forHeight: height)
         try Task.checkCancellation()
-
-        // 用网页坐标绘制整篇，避开打印机的纸张分页和显示器的缩放比例。
-        let config = WKPDFConfiguration()
-        config.rect = CGRect(x: 0, y: 0, width: width, height: height)
-        let data = try await web.pdf(configuration: config)
-        return try await rasterize(data, height: height, scale: scale)
+        guard let height = value as? Int, height > 0 else { throw Failure.rendering }
+        return height
     }
 
     /// 先让代码、表格自然换行，仍超宽的表格和公式等比缩小。量 body 而非视口，短文不会多出一屏空白。
