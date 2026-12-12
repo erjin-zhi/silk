@@ -187,11 +187,11 @@ enabled = false
 
 ### 拆分文件与 API Key
 
-用顶层的 `config-file` 就能把模板、模型与 Key 分开存放。下面四个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
+用顶层的 `config-file` 就能把模板、模型与 Key 分开存放。下面三个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
 
 ```toml
 # ~/.config/silk/config.toml
-config-file = ["?templates.toml", "?ai.toml", "secrets.toml"]
+config-file = ["?templates.toml", "secrets.toml"]
 mode = "split"
 ```
 
@@ -206,17 +206,6 @@ sticker = "logo.png"  # 放在 templates.toml 旁边，没有贴纸就删掉这�
 [[image-template]]
 name = "新途径·汇报"
 accent-color = "#15675C"  # 只覆盖这款内置模板的强调色
-```
-
-```toml
-# ~/.config/silk/ai.toml
-[[ai.action]]
-name = "周报摘要"
-prompt = "按项目列出本周结论和待办，保留关键数字。"
-
-[[ai.style]]
-name = "团队简报"
-prompt = "先给结论，每个项目单独一段，用短句说明进展。"
 ```
 
 ```toml
