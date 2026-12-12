@@ -2,10 +2,10 @@ import AppKit
 
 @MainActor
 enum MainMenu {
-    static func make() -> NSMenu {
+    static func make(recentMenu: NSMenu) -> NSMenu {
         let main = NSMenu()
         main.addItem(submenu(appMenu()))
-        main.addItem(submenu(fileMenu()))
+        main.addItem(submenu(fileMenu(recentMenu: recentMenu)))
         main.addItem(submenu(editMenu()))
         main.addItem(submenu(formatMenu()))
         main.addItem(submenu(viewMenu()))
@@ -49,18 +49,11 @@ enum MainMenu {
         return menu
     }
 
-    private static func fileMenu() -> NSMenu {
+    private static func fileMenu(recentMenu: NSMenu) -> NSMenu {
         let menu = NSMenu(title: "文件")
         menu.addItem(item("新建草稿", #selector(AppDelegate.newDraft(_:)), "n"))
         menu.addItem(item("打开…", #selector(AppDelegate.openDocument(_:)), "o"))
-
-        // 带 clearRecentDocuments: 的子菜单会被 NSDocumentController 自动填充。
-        let recent = NSMenu(title: "打开最近使用")
-        recent.addItem(item("清除菜单", #selector(NSDocumentController.clearRecentDocuments(_:))))
-        let recentItem = NSMenuItem(title: "打开最近使用", action: nil, keyEquivalent: "")
-        recentItem.submenu = recent
-        menu.addItem(recentItem)
-
+        menu.addItem(submenu(recentMenu))
         menu.addItem(item("快速打开…", #selector(WorkspaceWindowController.quickOpen(_:)), "o", [.command, .shift]))
         menu.addItem(.separator())
         menu.addItem(item("存储", #selector(WorkspaceWindowController.saveDocument(_:)), "s"))

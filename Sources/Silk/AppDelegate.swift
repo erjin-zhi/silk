@@ -9,21 +9,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var terminating = false
     private let defaults: UserDefaults
     let drafts: DraftStore
+    let recentItems: RecentItems
 
     /// 退出时开着的窗口，下次启动照原样打开。
     static let stateKey = "openWindows"
     /// 旧版本只记最后打开的一个路径，第一次升级时用它恢复。
     private static let lastOpenedKey = "lastOpenedPath"
 
-    init(defaults: UserDefaults = .standard, drafts: DraftStore = .standard) {
+    init(defaults: UserDefaults = .standard, drafts: DraftStore = .standard, systemRecents: NSDocumentController? = nil) {
         self.defaults = defaults
         self.drafts = drafts
+        recentItems = RecentItems(defaults: defaults, system: systemRecents)
         super.init()
+        recentItems.onOpen = { [weak self] url in self?.open(url) }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         DebugHooks.log("开始启动")
-        NSApp.mainMenu = MainMenu.make()
+        NSApp.mainMenu = MainMenu.make(recentMenu: recentItems.makeMenu())
         NSApp.windowsMenu = NSApp.mainMenu?.item(withTitle: "窗口")?.submenu
     }
 
@@ -53,9 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: root, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
                 let file = entry["file"].map { URL(fileURLWithPath: $0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-                makeWindow(root: URL(fileURLWithPath: root), file: file)
+                makeWindow(root: URL(fileURLWithPath: root), restoring: file)
             } else if let path = entry["path"], FileManager.default.fileExists(atPath: path) {
-                open(URL(fileURLWithPath: path))
+                let url = URL(fileURLWithPath: path)
+                if url.hasDirectoryPath {
+                    makeWindow(root: url)
+                } else {
+                    makeWindow(root: url.deletingLastPathComponent(), restoring: url)
+                }
             }
         }
 
@@ -98,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func makeDraftWindow(_ file: URL, saveDirectory: URL? = nil) {
         let controller = WorkspaceWindowController(
-            root: file.deletingLastPathComponent(), initialFile: file, draft: true, drafts: drafts
+            root: file.deletingLastPathComponent(), initialFile: file, draft: true, drafts: drafts, recentItems: recentItems
         )
         controller.saveDirectory = saveDirectory
         controller.onDraftSaved = { [weak self] url in self?.open(url) }
@@ -196,31 +204,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         // 草稿窗口不算工作区：别的文件不会开进草稿窗口里。
-        let folders = windows.filter { !$0.isDraft }
-        let target: WorkspaceWindowController?
-        if isDirectory.boolValue {
-            if let existing = folders.first(where: { $0.workspace.root.path == url.path }) {
-                existing.showWindow(nil)
-                target = existing
-            } else {
-                target = makeWindow(root: url, file: nil)
-            }
-        } else if let existing = folders.first(where: { $0.workspace.contains(url) }) {
+        let folder = isDirectory.boolValue
+        let target: WorkspaceWindowController
+        if let existing = windows.first(where: {
+            !$0.isDraft && (folder ? $0.workspace.root.path == url.path : $0.workspace.contains(url))
+        }) {
             existing.showWindow(nil)
-            existing.openFile(url, fragment: fragment)
             target = existing
         } else {
-            target = makeWindow(root: url.deletingLastPathComponent(), file: url, fragment: fragment)
+            target = makeWindow(root: folder ? url : url.deletingLastPathComponent())
+        }
+
+        if folder {
+            recentItems.note(url, isDirectory: true)
+        } else {
+            target.openFile(url, fragment: fragment)
         }
 
         closeUntouchedDrafts(except: target)
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
         saveState()
     }
 
     @discardableResult
-    private func makeWindow(root: URL, file: URL?, fragment: String? = nil) -> WorkspaceWindowController {
-        let controller = WorkspaceWindowController(root: root, initialFile: file, fragment: fragment, drafts: drafts)
+    private func makeWindow(root: URL, restoring file: URL? = nil) -> WorkspaceWindowController {
+        let controller = WorkspaceWindowController(root: root, initialFile: file, drafts: drafts, recentItems: recentItems)
         add(controller)
         return controller
     }
@@ -299,7 +306,7 @@ extension AppDelegate {
     }
 }
 
-/// 让「打开最近使用」菜单走我们自己的打开逻辑（Silk 不用 NSDocument）。
+/// 从系统最近项目打开时也走 Silk 的打开逻辑。
 final class SilkDocumentController: NSDocumentController {
     override func openDocument(
         withContentsOf url: URL,

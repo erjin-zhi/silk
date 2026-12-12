@@ -168,7 +168,7 @@ struct MarkdownFormatTests {
     ])
     func 快捷键能对上菜单(key: String, code: UInt16, flags: NSEvent.ModifierFlags, chars: String, title: String) throws {
         _ = NSApplication.shared
-        let menu = MainMenu.make()
+        let menu = MainMenu.make(recentMenu: NSMenu())
         let recorder = Recorder()
         func wire(_ m: NSMenu) {
             for item in m.items {

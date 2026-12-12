@@ -10,7 +10,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private let sidebar = SidebarViewController()
     let docView = DocumentViewController()
     private var modeGroup: NSToolbarItemGroup?
-    private var initialFile: URL?
+    private let recentItems: RecentItems?
     private var scanned = false
     private lazy var quickOpenPanel = QuickOpenPanel()
     private(set) lazy var searchPanel = FolderSearchPanel()
@@ -54,12 +54,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     private static let modeItem = NSToolbarItem.Identifier("mode")
+    private static let recentItem = NSToolbarItem.Identifier("recent")
     private static let quickOpenItem = NSToolbarItem.Identifier("quickOpen")
     private static let newDraftItem = NSToolbarItem.Identifier("newDraft")
 
-    init(root: URL, initialFile: URL?, fragment: String? = nil, draft: Bool = false, drafts: DraftStore = .standard) {
+    init(
+        root: URL, initialFile: URL?, draft: Bool = false, drafts: DraftStore = .standard,
+        recentItems: RecentItems? = nil
+    ) {
         workspace = Workspace(root: root)
-        self.initialFile = initialFile
+        self.recentItems = recentItems
         self.isDraft = draft
         self.drafts = drafts
 
@@ -123,7 +127,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         workspace.start()
 
         updateTitle()
-        if let initialFile { openFile(initialFile, fragment: fragment) }
+        // 恢复上次的窗口、载入草稿时保留用户上次打开的顺序。
+        if let initialFile { openFile(initialFile, recordRecent: false) }
         if draft {
             docView.autosaveWhileTyping = true
             // 草稿是用来写的：阅读模式下临时换成对照（不改掉用户平时的默认模式）。
@@ -138,7 +143,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     // MARK: - 文件
 
     /// then：真的打开了之后再做的事（比如跳到搜索结果那一行）。
-    func openFile(_ url: URL, fragment: String? = nil, then: (() -> Void)? = nil) {
+    func openFile(_ url: URL, fragment: String? = nil, recordRecent: Bool = true, then: (() -> Void)? = nil) {
         docView.open(url, fragment: fragment) { [weak self] opened in
             guard let self else { return }
             // 没切过去（当前文档的修改存不下来、用户取消了）：侧栏选中项退回当前文件。
@@ -148,7 +153,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             }
             self.sidebar.select(url)
             self.updateTitle()
-            if !self.isDraft { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
+            if recordRecent && !self.isDraft { self.recentItems?.note(url, isDirectory: false) }
             self.quickOpenPanel.noteOpened(url)
             self.onStateChange?()
             then?()
@@ -176,7 +181,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         sidebar.setTree(workspace.tree, scanned: true)
         if firstScan, docView.fileURL == nil {
             if let file = workspace.defaultFile {
-                openFile(file)
+                openFile(file, recordRecent: false)
             } else {
                 docView.showPlaceholder("这个文件夹里还没有 Markdown 文件。")
             }
@@ -500,7 +505,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     // MARK: - 工具栏
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.modeItem, .flexibleSpace, Self.quickOpenItem, Self.newDraftItem]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.modeItem, .flexibleSpace,
+         Self.recentItem, Self.quickOpenItem, Self.newDraftItem]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -526,6 +532,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             modeGroup = group
             updateModeControl(docView.mode)
             return group
+        case Self.recentItem:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            // 同标识的工具栏会同步项目，单个窗口返回 nil 会让其他窗口也少一个按钮。
+            if let recentItems { item.menu = recentItems.makeMenu() } else { item.isEnabled = false }
+            item.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "最近打开")
+            item.label = "最近打开"
+            item.toolTip = "最近打开的文件夹和文件"
+            return item
         case Self.quickOpenItem:
             let item = NSToolbarItem(itemIdentifier: id)
             item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "快速打开")

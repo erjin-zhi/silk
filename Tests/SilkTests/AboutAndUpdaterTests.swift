@@ -68,7 +68,7 @@ import Testing
 
     @Test func 应用菜单里有关于和检查更新() {
         _ = NSApplication.shared
-        let menu = MainMenu.make().items.first?.submenu
+        let menu = MainMenu.make(recentMenu: NSMenu()).items.first?.submenu
         #expect(menu?.items.first?.action == #selector(AppDelegate.showAbout(_:)))
         #expect(menu?.items.dropFirst().first?.action == #selector(AppDelegate.checkForUpdates(_:)))
     }
