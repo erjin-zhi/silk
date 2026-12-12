@@ -24,3 +24,113 @@ browser = ""               # 网页链接用哪个浏览器：应用名（"Googl
 template = ""              # 默认模板名；空 = 上次用的
 format = "png"             # png / jpeg
 builtin-templates = true   # false = 不要内置模板，只用下面自己写的
+
+# 图片模板按这里的先后顺序显示。用同名段落修改个别字段，enabled = false 隐藏。
+# layout = plain / card / report，decoration = none / mist / hills / band，font = sans / serif
+# font-size 为 14–24，line-height 为 1.4–2.2，padding 为 24–80。颜色用 #RRGGBB。
+# sticker 是页尾贴纸，header-sticker 是页首贴纸。PNG 相对路径从定义它的配置文件算起。
+
+[[image-template]]
+name = "雾蓝"
+layout = "card"
+decoration = "mist"
+padding = 46
+text-color = "#293947"
+secondary-color = "#556978"
+heading-color = "#152D40"
+accent-color = "#477A92"
+link-color = "#26698A"
+line-color = "#D9E3E9"
+fill-color = "#F1F5F8"
+frame-start-color = "#C0D6E2"
+frame-middle-color = "#E8EFF1"
+frame-end-color = "#B2CAD9"
+
+[[image-template]]
+name = "专业汇报"
+layout = "report"
+font-size = 18
+line-height = 1.72
+padding = 48
+text-color = "#2E3A46"
+secondary-color = "#5F6B78"
+heading-color = "#1B2733"
+accent-color = "#2F6FB5"
+link-color = "#2A66A8"
+line-color = "#DFE6EE"
+fill-color = "#F1F5FA"
+highlight-color = "#FCE9BE"
+
+[[image-template]]
+name = "新途径·汇报"
+layout = "report"
+sticker = "xiaoxin-guide.png"
+font-size = 18
+line-height = 1.76
+padding = 48
+text-color = "#1F2F4A"
+secondary-color = "#52637D"
+heading-color = "#0B2257"
+accent-color = "#0054FF"
+link-color = "#0054FF"
+line-color = "#DCE6FA"
+fill-color = "#EEF4FF"
+highlight-color = "#FFE58F"
+
+[[image-template]]
+name = "新途径·卡片"
+layout = "card"
+sticker = "xiaoxin-heart.png"
+padding = 46
+text-color = "#1F2F4A"
+secondary-color = "#52637D"
+heading-color = "#0B2257"
+accent-color = "#0054FF"
+link-color = "#0054FF"
+line-color = "#DCE6FA"
+fill-color = "#EEF4FF"
+highlight-color = "#FFE58F"
+frame-start-color = "#C9DBFF"
+frame-middle-color = "#EEF4FF"
+frame-end-color = "#B5CEFF"
+
+[[image-template]]
+name = "新途径·通知"
+layout = "report"
+decoration = "band"
+header-sticker = "xiaoxin-jump.png"
+font-size = 18
+line-height = 1.76
+padding = 48
+text-color = "#1F2F4A"
+secondary-color = "#52637D"
+heading-color = "#0B2257"
+accent-color = "#0054FF"
+link-color = "#0054FF"
+line-color = "#DCE6FA"
+fill-color = "#EEF4FF"
+highlight-color = "#FFE58F"
+
+[[image-template]]
+name = "暖笺"
+layout = "card"
+decoration = "hills"
+font = "serif"
+padding = 46
+text-color = "#40372E"
+secondary-color = "#776552"
+heading-color = "#3D2A1A"
+accent-color = "#A26037"
+link-color = "#984923"
+line-color = "#E6DBCA"
+fill-color = "#F6F0E6"
+highlight-color = "#F9DFAC"
+paper-color = "#FFFDF8"
+frame-start-color = "#ECDAC0"
+frame-middle-color = "#F5EFE4"
+frame-end-color = "#DCC4A6"
+
+[[image-template]]
+name = "素白"
+layout = "plain"
+padding = 52

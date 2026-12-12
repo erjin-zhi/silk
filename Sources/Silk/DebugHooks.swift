@@ -196,9 +196,9 @@ enum DebugHooks {
             guard let controller, let path = info["path"] else { return }
             let url = URL(fileURLWithPath: path)
             if let format = ImageExport.Format(rawValue: info["format"] ?? "") {
-                let id = info["template"] ?? "mist"
-                guard let template = ImageTemplateLibrary.standard.load().templates.first(where: { $0.id == id })
-                else { return log("未找到图片模板 \(id)") }
+                let name = info["template"] ?? "雾蓝"
+                guard let template = ConfigStore.shared.config.templates.first(where: { $0.name == name })
+                else { return log("未找到图片模板 \(name)") }
                 controller.docView.exportHTML { result in
                     Task {
                         do {

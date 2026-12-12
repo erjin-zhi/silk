@@ -11,7 +11,7 @@ final class ImageExportSheet: NSViewController {
     private var task: Task<Void, Never>?
 
     private let dimensions = NSTextField(labelWithString: "")
-    private let library: ImageTemplateLibrary
+    private let store: ConfigStore
     private var templates: [ImageTemplate] = []
     private var issues: [String] = []
     private let styles = NSPopUpButton()
@@ -25,11 +25,11 @@ final class ImageExportSheet: NSViewController {
     private lazy var copyButton = NSButton(title: "拷贝图片", target: self, action: #selector(copyTapped))
     private lazy var saveButton = NSButton(title: "存储…", target: self, action: #selector(saveTapped))
 
-    init(html: String, name: String, directory: URL?, library: ImageTemplateLibrary = .standard) {
+    init(html: String, name: String, directory: URL?, store: ConfigStore = .shared) {
         self.html = html
         self.name = name
         self.directory = directory
-        self.library = library
+        self.store = store
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -46,9 +46,9 @@ final class ImageExportSheet: NSViewController {
         styles.setAccessibilityLabel("图片模板")
         styles.widthAnchor.constraint(equalToConstant: 148).isActive = true
         manage.addItem(withTitle: "模板库")
-        for (title, action) in [("复制当前模板", #selector(duplicateTemplate)),
-                                ("打开模板文件夹", #selector(openFolder)),
-                                ("重新载入模板", #selector(reloadTemplates))] {
+        for (title, action) in [("拷贝当前模板配置", #selector(copyTemplate)),
+                                ("打开配置文件", #selector(openConfig)),
+                                ("重新载入配置", #selector(reloadTemplates))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             manage.menu?.addItem(item)
@@ -69,7 +69,7 @@ final class ImageExportSheet: NSViewController {
         message.textColor = .secondaryLabelColor
 
         format.addItems(withTitles: ImageExport.Format.allCases.map(\.title))
-        format.selectItem(withTitle: ImageExport.Format.png.title)
+        format.selectItem(withTitle: store.config.imageExport.format.uppercased())
         format.setAccessibilityLabel("文件格式")
         cancelButton.keyEquivalent = "\u{1b}"
         saveButton.keyEquivalent = "\r"
@@ -98,7 +98,8 @@ final class ImageExportSheet: NSViewController {
         ])
         view = root
         preferredContentSize = size
-        loadTemplates(selecting: nil)
+        let configured = store.config.imageExport.template
+        loadTemplates(selecting: configured.isEmpty ? store.defaults.string(forKey: "imageTemplate") : configured)
     }
 
     override func viewWillDisappear() {
@@ -134,50 +135,30 @@ final class ImageExportSheet: NSViewController {
         return templates.indices.contains(index) ? templates[index] : nil
     }
 
-    private func loadTemplates(selecting id: String?) {
-        (templates, issues) = library.load()
+    private func loadTemplates(selecting name: String?) {
+        templates = store.config.templates
+        issues = store.issues.map { $0.text(relativeTo: store.url) }
         styles.removeAllItems()
-        for template in templates {
-            // NSPopUpButton.addItem(withTitle:) 会合并同名项。
-            let item = NSMenuItem(title: template.name, action: nil, keyEquivalent: "")
-            item.toolTip = template.id
-            styles.menu?.addItem(item)
-        }
-        if !templates.isEmpty { styles.selectItem(at: templates.firstIndex { $0.id == id } ?? 0) }
+        styles.addItems(withTitles: templates.map(\.name))
+        if !templates.isEmpty { styles.selectItem(at: templates.firstIndex { $0.name == name } ?? 0) }
         manage.toolTip = issues.isEmpty ? nil : issues.joined(separator: "\n")
         manage.item(at: 0)?.title = issues.isEmpty ? "模板库" : "模板库 ⚠"
         render()
     }
 
     @objc private func reloadTemplates() {
-        loadTemplates(selecting: selectedTemplate?.id)
-        if !issues.isEmpty, let window = view.window {
-            let alert = NSAlert()
-            alert.messageText = "部分模板无法载入"
-            alert.informativeText = issues.joined(separator: "\n")
-            alert.beginSheetModal(for: window)
-        }
+        store.reload(manual: true)
+        loadTemplates(selecting: selectedTemplate?.name)
     }
 
-    @objc private func duplicateTemplate() {
-        guard let selectedTemplate, let window = view.window else { return }
-        do {
-            let url = try library.makeCopy(of: selectedTemplate)
-            loadTemplates(selecting: url.deletingPathExtension().lastPathComponent)
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } catch {
-            NSAlert(error: error).beginSheetModal(for: window)
-        }
+    @objc private func copyTemplate() {
+        guard let selectedTemplate else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(selectedTemplate.toml, forType: .string)
     }
 
-    @objc private func openFolder() {
-        do {
-            try FileManager.default.createDirectory(at: library.directory, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(library.directory)
-        } catch {
-            if let window = view.window { NSAlert(error: error).beginSheetModal(for: window) }
-        }
-    }
+    @objc private func openConfig() { store.openConfig() }
 
     @objc private func render() {
         task?.cancel()
@@ -185,7 +166,7 @@ final class ImageExportSheet: NSViewController {
         preview.image = nil
         guard let template = selectedTemplate else {
             dimensions.stringValue = ""
-            message.stringValue = "未找到可用的图片模板。请检查模板文件夹后重新载入。"
+            message.stringValue = "未找到可用的图片模板。请检查配置文件后重新载入。"
             message.isHidden = false
             setBusy(false)
             return
@@ -256,6 +237,8 @@ final class ImageExportSheet: NSViewController {
                     board.clearContents()
                     guard board.setData(data, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
                 }
+                self?.store.defaults.set(self?.selectedTemplate?.name, forKey: "imageTemplate")
+                self?.store.defaults.set(format.rawValue, forKey: "imageFormat")
                 self?.dismiss(nil)
             } catch {
                 guard !Task.isCancelled, let self, let window = view.window else { return }

@@ -8,11 +8,13 @@ import Testing
         let url = ConfigStore.resource("default-config.toml")
         let builtin = ConfigParser.parse(try String(contentsOf: url, encoding: .utf8), file: url)
         var issues = builtin.issues
-        let config = SilkConfig.load(builtins: builtin, user: ParsedConfig(), issues: &issues)
+        var config = SilkConfig.load(builtins: builtin, user: ParsedConfig(), issues: &issues)
         #expect(!builtin.fatal)
         #expect(issues.isEmpty)
+        #expect(config.templates.count == 7)
+        config.templates = []
         #expect(config == SilkConfig())
-        #expect(builtin.tables.reduce(0) { $0 + $1.fields.count } == 13)
+        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 13)
     }
 
     @Test func 单项错误回退并指出位置() {

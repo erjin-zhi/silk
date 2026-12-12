@@ -5,12 +5,12 @@ import Testing
 
 @MainActor
 @Suite(.serialized) struct ImageExportTests {
-    private func template(_ id: String) throws -> ImageTemplate {
+    private func template(_ name: String) throws -> ImageTemplate {
         let dir = TempDir()
-        let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
-        let result = library.load()
-        #expect(result.issues.isEmpty)
-        return try #require(result.templates.first { $0.id == id })
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        #expect(store.issues.isEmpty)
+        return try #require(store.config.templates.first { $0.name == name })
     }
 
     private func document(_ body: String) -> String {
@@ -19,7 +19,7 @@ import Testing
 
     @Test func shortDocumentFitsContentAndBothFormatsRoundTrip() async throws {
         let html = document("<div class='blk'><p>短文 <mark>Silk</mark></p></div>")
-        let image = try await ImageExport.render(html: html, template: template("mist"))
+        let image = try await ImageExport.render(html: html, template: template("雾蓝"))
         #expect(image.width == 1440)
         #expect((300...500).contains(image.height))
         for format in ImageExport.Format.allCases {
@@ -38,7 +38,7 @@ import Testing
         <div style="height:18000px"></div>
         <div style="height:40px;background:#0000ff"></div>
         """)
-        let image = try await ImageExport.render(html: html, template: template("plain"))
+        let image = try await ImageExport.render(html: html, template: template("素白"))
         let bitmap = NSBitmapImageRep(cgImage: image)
         #expect(image.width == 720)
         #expect(image.height == 18080 + 100)
@@ -50,8 +50,8 @@ import Testing
 
     @Test func corporateReportKeepsStickerOutsideContent() async throws {
         let html = document("<div class='blk'><p>汇报</p></div>")
-        let report = try await ImageExport.render(html: html, template: template("report"))
-        let corporate = try await ImageExport.render(html: html, template: template("xintujing-report"))
+        let report = try await ImageExport.render(html: html, template: template("专业汇报"))
+        let corporate = try await ImageExport.render(html: html, template: template("新途径·汇报"))
         #expect(corporate.height > report.height + 140)
         let pixels = NSBitmapImageRep(cgImage: corporate)
         // 文字行高有小数，整张图向上取整后，页尾分隔线可能相差一两个像素。
@@ -62,13 +62,20 @@ import Testing
 
     @Test func bandKeepsHeaderStickerAboveContent() async throws {
         let dir = TempDir()
-        dir.write("band.json", ##"{"id":"band","name":"色带","layout":"report","decoration":"band","headerSticker":"top.png","colors":{"accent":"#0054FF"}}"##)
-        try FileManager.default.copyItem(at: ImageTemplateLibrary.standard.bundled.appending(path: "xiaoxin-jump.png"),
-                                         to: dir.url.appending(path: "top.png"))
-        let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
-        let band = try #require(library.load().templates.first { $0.id == "band" })
+        dir.write("config.toml", """
+        [[image-template]]
+        name = "色带"
+        layout = "report"
+        decoration = "band"
+        header-sticker = "top.png"
+        accent-color = "#0054FF"
+        """)
+        try FileManager.default.copyItem(at: ConfigStore.resource("xiaoxin-jump.png"), to: dir.url.appending(path: "top.png"))
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        let band = try #require(store.config.templates.first { $0.name == "色带" })
         let html = document("<div class='blk'><p>通知</p></div>")
-        let plain = try await ImageExport.render(html: html, template: template("plain"))
+        let plain = try await ImageExport.render(html: html, template: template("素白"))
         let image = try await ImageExport.render(html: html, template: band)
         #expect(image.height > plain.height + 240)
         // 色带是不透明的企业色，不能因为 PDF 透明度处理变成黑色或白色。
@@ -89,20 +96,33 @@ import Testing
     @Test func sheetReloadsAddedAndRemovedTemplates() throws {
         _ = NSApplication.shared
         let dir = TempDir()
-        let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
-        let sheet = ImageExportSheet(html: document("<p>内容</p>"), name: "文档", directory: nil, library: library)
+        let suite = "silk-image-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        dir.write("config.toml", """
+        [image-export]
+        template = "暖笺"
+        format = "jpeg"
+        """)
+        let store = ConfigStore(root: dir.url, defaults: defaults)
+        store.reload()
+        let sheet = ImageExportSheet(html: document("<p>内容</p>"), name: "文档", directory: nil, store: store)
         defer { sheet.viewWillDisappear() }
         let buttons = sheet.view.subviews.compactMap { $0 as? NSStackView }
             .flatMap(\.arrangedSubviews).compactMap { $0 as? NSPopUpButton }
         let styles = try #require(buttons.first { $0.itemTitles.contains("专业汇报") })
+        let format = try #require(buttons.first { $0.itemTitles.contains("JPEG") })
         let manage = try #require(buttons.first { $0.pullsDown }?.menu)
-        let index = try #require(manage.items.firstIndex { $0.title == "重新载入模板" })
-        #expect(styles.title == "雾蓝")
+        let index = try #require(manage.items.firstIndex { $0.title == "重新载入配置" })
+        #expect(manage.item(withTitle: "拷贝当前模板配置") != nil)
+        #expect(manage.item(withTitle: "打开配置文件") != nil)
+        #expect(styles.title == "暖笺")
+        #expect(format.title == "JPEG")
         styles.selectItem(withTitle: "专业汇报")
-        let personal = dir.write("custom.json", #"{"id":"custom","name":"我的汇报","order":1}"#)
+        let personal = dir.write("config.toml", "[[image-template]]\nname = '我的汇报'")
         manage.performActionForItem(at: index)
         #expect(styles.title == "专业汇报")
-        #expect(styles.itemTitles.first == "我的汇报")
+        #expect(styles.itemTitles.last == "我的汇报")
         styles.selectItem(withTitle: "我的汇报")
         try FileManager.default.removeItem(at: personal)
         manage.performActionForItem(at: index)

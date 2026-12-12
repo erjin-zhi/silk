@@ -36,6 +36,7 @@ struct SilkConfig: Equatable, Sendable {
     var editorFont = ""
     var recent = RecentConfig()
     var link = LinkConfig()
+    var templates: [ImageTemplate] = []
     var imageExport = ImageExportConfig()
 
     @MainActor static func load(builtins: ParsedConfig, user: ParsedConfig, issues: inout [ConfigIssue]) -> SilkConfig {
@@ -69,6 +70,7 @@ struct SilkConfig: Equatable, Sendable {
                 config.imageExport.template = reader.string("template") ?? config.imageExport.template
                 config.imageExport.format = reader.string("format", choices: ["png", "jpeg"]) ?? config.imageExport.format
                 config.imageExport.builtinTemplates = reader.bool("builtin-templates") ?? config.imageExport.builtinTemplates
+            case ("image-template", true): continue
             case ("keybind", false):
                 issues.append(table.location.issue("[keybind] 将在之后的版本支持，目前已忽略"))
                 continue
@@ -78,6 +80,8 @@ struct SilkConfig: Equatable, Sendable {
             }
             issues += reader.finish()
         }
+        config.templates = merge("image-template", builtins: config.imageExport.builtinTemplates ? builtins : ParsedConfig(),
+                                 user: user, issues: &issues, decode: ImageTemplate.init)
         return config
     }
 }
@@ -142,5 +146,60 @@ final class ConfigReader {
     func finish() -> [ConfigIssue] {
         let unknown = table.fields.filter { !keys.contains($0.key) }.sorted { $0.value.location.line < $1.value.location.line }
         return issues + unknown.map { $0.value.location.issue("未知配置项 \($0.key)") }
+    }
+}
+
+extension SilkConfig {
+    /// 按名称覆盖单个字段，字段位置随值一起保留，避免用户覆盖颜色时改变内置贴纸的相对路径。
+    static func merge<Item>(_ section: String, builtins: ParsedConfig, user: ParsedConfig,
+                            issues: inout [ConfigIssue], decode: (String, ConfigReader) -> Item) -> [Item] {
+        var names: [String] = []
+        var byName: [String: ConfigTable] = [:]
+        for source in [builtins, user] {
+            var seen = Set<String>()
+            for table in source.tables where table.array && table.name == section {
+                let location = table.fields["name"]?.location ?? table.location
+                guard case .string(let name) = table.fields["name"]?.value, name.contains(where: { !$0.isWhitespace }) else {
+                    issues.append(location.issue("[[\(section)]] 必须填写 name"))
+                    continue
+                }
+                guard seen.insert(name).inserted else {
+                    issues.append(location.issue("[[\(section)]] 名称重复，已保留第一项"))
+                    continue
+                }
+                if byName[name] == nil { names.append(name) }
+                var merged = table
+                merged.fields = (byName[name]?.fields ?? [:]).merging(table.fields) { _, new in new }
+                byName[name] = merged
+            }
+        }
+        return names.compactMap { name in
+            guard let table = byName[name] else { return nil }
+            let reader = ConfigReader(table)
+            _ = reader.value("name")
+            if reader.bool("enabled") == false { return nil }
+            let item = decode(name, reader)
+            let errors = reader.finish()
+            issues += errors
+            return errors.isEmpty ? item : nil
+        }
+    }
+}
+
+extension ConfigParser {
+    static func quoted(_ text: String) -> String {
+        var result = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": result += "\\\""
+            case "\\": result += "\\\\"
+            case "\n": result += "\\n"
+            case "\r": result += "\\r"
+            case "\t": result += "\\t"
+            case "\u{0}"..."\u{1f}", "\u{7f}": result += String(format: "\\u%04X", scalar.value)
+            default: result.unicodeScalars.append(scalar)
+            }
+        }
+        return result + "\""
     }
 }

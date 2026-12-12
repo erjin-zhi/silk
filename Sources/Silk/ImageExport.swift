@@ -39,8 +39,8 @@ enum ImageExport {
         try Task.checkCancellation()
         guard let resources = Resources.previewDirectory else { throw Failure.rendering }
         let css = try String(contentsOf: resources.appending(path: "image.css"), encoding: .utf8)
-        func asset(_ name: String?) throws -> String {
-            try name.map { try ImageTemplateLibrary.assetData($0, in: template.directory).base64EncodedString() } ?? ""
+        func asset(_ name: URL?) throws -> String {
+            try name.map { try ImageTemplate.assetData($0).base64EncodedString() } ?? ""
         }
         let sticker = try asset(template.sticker)
         let headerSticker = try asset(template.headerSticker)
