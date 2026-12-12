@@ -117,6 +117,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             self?.presentRewrite(previewContext: context)
         }
         docView.onCompare = { [weak self] in self?.compareWithDisk(nil) }
+        docView.onAIButton = { [weak self] fromPreview in
+            if fromPreview { self?.docView.rewriteFromPreviewButton() } else { self?.presentRewrite() }
+        }
 
         workspace.onTreeChange = { [weak self] in self?.treeDidChange() }
         workspace.onFilesChange = { [weak self] paths in
@@ -409,17 +412,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     private(set) weak var rewritePopover: NSPopover?
 
-    /// 弹出框总是以锚点为中心。把锚点从选区末尾往右拉到和小窗一样宽，小窗的左边就落在选区末尾附近，
-    /// 整体在选区的右下方。右边放不下时往左挪，不会超出可见区域。
-    static func lowerRight(of point: NSRect, in visible: NSRect) -> NSRect {
-        let width = min(AIRewritePopover.width, visible.width)
-        let x = min(max(point.maxX - 24, visible.minX), visible.maxX - width)
-        return NSRect(x: x, y: point.minY, width: width, height: point.height)
-    }
-
     func presentRewrite(instruction: String = "", previewContext: PreviewContext? = nil) {
         guard let window, window.attachedSheet == nil, rewritePopover == nil,
               let target = docView.beginRewrite(previewContext: previewContext) else { return }
+        docView.hideAIButtons()
         let content = AIRewritePopover(document: docView, target: target, instruction: instruction)
         let popover = NSPopover()
         popover.behavior = .transient
@@ -431,9 +427,23 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         content.onClose = { [weak self, weak popover] in
             if self?.rewritePopover === popover { self?.rewritePopover = nil }
         }
+        // 箭头总是指着锚点的中心，所以锚点就是选区最后一个字，箭头正对选中的内容。
         let anchor = docView.rewriteAnchor(previewContext: previewContext)
-        popover.show(relativeTo: Self.lowerRight(of: anchor.rect, in: anchor.view.visibleRect),
-                     of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
+        popover.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
+        // 彩色从选中文字所在的方向斜扫过来：小窗在选区下方偏右时，就是从左上角扫向右下角。
+        // 方向取选区中心相对小窗中心的位置，再往斜向靠一靠，正上方时也有一点斜度。
+        if let frame = content.view.window?.frame, let anchorWindow = anchor.view.window {
+            let selection = docView.rewriteSelectionRect(previewContext: previewContext) ?? anchor
+            let center = NSPoint(x: selection.rect.midX, y: selection.rect.midY)
+            let point = anchorWindow.convertPoint(toScreen: selection.view.convert(center, to: nil))
+            let dx = point.x - frame.midX, dy = point.y - frame.midY
+            let angle = atan2(dy, dx)
+            // 夹在离纵轴至少 25° 的范围里，保证是斜着扫。
+            let tilt = CGFloat.pi * 25 / 180
+            let fromVertical = abs(abs(angle) - .pi / 2)
+            content.glowStartAngle = fromVertical >= tilt ? angle
+                : (dy >= 0 ? .pi / 2 : -.pi / 2) + (dx >= 0 ? -1 : 1) * (dy >= 0 ? 1 : -1) * tilt
+        }
     }
 
     // MARK: - 与磁盘版本比较

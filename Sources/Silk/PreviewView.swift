@@ -36,6 +36,8 @@ final class PreviewController: NSObject, WKNavigationDelegate {
 
     var onScroll: ((Double) -> Void)?
     var onClick: ((Int) -> Void)?
+    /// 预览里选区末尾的位置（网页视图坐标，已按缩放换算），没有选区时为 nil。
+    var onSelection: ((NSRect?) -> Void)?
     var onLink: ((URL, String?) -> Void)?
 
     private(set) var ready = false
@@ -73,10 +75,11 @@ final class PreviewController: NSObject, WKNavigationDelegate {
     // MARK: - 给原生端用的接口
 
     /// 只在用户选择原生菜单项后查询，网页消息本身不能触发编辑或发起 AI 请求。
-    func contextTarget(source: String, completion: @escaping (PreviewContext?) -> Void) {
+    func contextTarget(source: String, current: Bool = false, completion: @escaping (PreviewContext?) -> Void) {
         guard ready else { return completion(nil) }
         webView.callAsyncJavaScript(
-            "return silk.contextTarget(source)", arguments: ["source": source], in: nil, in: .page
+            current ? "return silk.selectionTarget(source)" : "return silk.contextTarget(source)",
+            arguments: ["source": source], in: nil, in: .page
         ) { result in
             completion(PreviewContext(try? result.get(), source: source))
         }
@@ -306,6 +309,15 @@ final class PreviewController: NSObject, WKNavigationDelegate {
             if let href = message["href"] as? String, let url = URL(string: href) {
                 onLink?(url, message["wiki"] as? String)
             }
+        case "selection":
+            guard let x = message["x"] as? Double, let y = message["y"] as? Double,
+                  let height = message["height"] as? Double else {
+                onSelection?(nil)
+                return
+            }
+            // 网页坐标以左上角为原点、单位是 CSS 像素，WKWebView 本身也是翻转坐标。
+            let zoom = webView.pageZoom
+            onSelection?(NSRect(x: x * zoom - 1, y: y * zoom, width: 1, height: height * zoom))
         case "copy":
             if let text = message["text"] as? String {
                 NSPasteboard.general.clearContents()
@@ -348,6 +360,20 @@ final class PreviewWebView: WKWebView {
         lastContextPoint = convert(event.locationInWindow, from: nil)
         onContextMenu?(menu)
     }
+
+    // 网页在鼠标移动时会按文字设竖线光标。鼠标在 AI 按钮上时不交给网页，保持箭头。
+    override func mouseMoved(with event: NSEvent) {
+        if SelectionAIButton.covers(self, at: event.locationInWindow) { return NSCursor.arrow.set() }
+        super.mouseMoved(with: event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if SelectionAIButton.covers(self, at: event.locationInWindow) { return NSCursor.arrow.set() }
+        super.cursorUpdate(with: event)
+    }
+
+    /// 点预览里的 AI 按钮时，小窗贴着按钮弹出。
+    func setContextPoint(_ point: NSPoint) { lastContextPoint = point }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

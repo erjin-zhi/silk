@@ -43,6 +43,11 @@ enum DisplayAdjustment: String {
 @MainActor
 final class DocumentViewController: NSViewController, NSTextViewDelegate {
     private let split = NSSplitViewController()
+    /// 选中文字后浮在选区末尾的「AI」按钮。编辑器和预览各一个，只在各自有选区时出现。
+    private(set) lazy var editorAIButton = SelectionAIButton(target: self, action: #selector(aiButtonTapped(_:)))
+    private(set) lazy var previewAIButton = SelectionAIButton(target: self, action: #selector(aiButtonTapped(_:)))
+    /// 点了 AI 按钮：编辑器的按钮走和 ⌃⌘A 一样的入口，预览的按钮走预览右键的入口。
+    var onAIButton: ((_ fromPreview: Bool) -> Void)?
     private var editorItem: NSSplitViewItem!
     private var previewItem: NSSplitViewItem!
     private let editor: EditorView
@@ -156,6 +161,11 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         preview.onClick = { [weak self] line in self?.previewDidClick(line) }
         preview.onLink = { [weak self] url, wiki in self?.onOpenLink?(url, wiki) }
         preview.webView.onContextMenu = { [weak self] menu in self?.addPreviewActions(to: menu) }
+        preview.onSelection = { [weak self] end in self?.previewSelectionChanged(end) }
+        editor.textView.addSubview(editorAIButton)
+        preview.webView.addSubview(previewAIButton)
+        NotificationCenter.default.addObserver(self, selector: #selector(editorScrolled), name: NSView.boundsDidChangeNotification,
+                                               object: editor.contentView)
         preview.setZoom(zoom)
         banner.onPrimary = { [weak self] in self?.bannerPrimary() }
         banner.onSecondary = { [weak self] in self?.bannerSecondary() }
@@ -591,10 +601,12 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         menu.insertItem(edit, at: 0)
     }
 
-    private func withPreviewContext(_ action: @escaping (DocumentViewController, PreviewContext) -> Void) {
+    /// `current` 为 true 时取网页当前的选区（AI 按钮），否则取右键那一刻记下的位置。
+    private func withPreviewContext(current: Bool = false,
+                                    _ action: @escaping (DocumentViewController, PreviewContext) -> Void) {
         guard mode != .source, canEditDocument, let session else { return }
         let source = text
-        preview.contextTarget(source: source) { [weak self] context in
+        preview.contextTarget(source: source, current: current) { [weak self] context in
             guard let self, self.mode != .source, self.canEditDocument, session === self.session else { return }
             guard let context, self.text.utf8.elementsEqual(source.utf8) else {
                 return self.showPreviewIssue("预览内容已变化，请重新选择。")
@@ -663,8 +675,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         return captureRewrite(selection: selection != nil, selectedRange: selection)
     }
 
-    /// AI 改写小窗贴着哪里弹：有选区就贴在选区最后一个字的下方，小窗朝右下展开，选中的内容留在上方看得见。
-    /// 没有选区时贴在可见区域顶部。
+    /// AI 改写小窗的箭头指向哪里：有选区就指着选区最后一个字（末尾的空白和换行不算），
+    /// 末尾滚出视口时指着选区可见部分的右下角；没有选区时指着可见区域顶部。预览里指着右键或 AI 按钮的位置。
     func rewriteAnchor(previewContext: PreviewContext?) -> (view: NSView, rect: NSRect) {
         let web = preview.webView
         if previewContext != nil || mode == .read {
@@ -678,30 +690,30 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         let visible = textView.visibleRect
         let fallback = (textView as NSView, NSRect(x: visible.midX - 1, y: visible.minY + 40, width: 2, height: 2))
         let range = textView.selectedRange()
-        guard range.length > 0, let layout = textView.layoutManager, let container = textView.textContainer else {
-            return fallback
+        guard range.length > 0 else { return fallback }
+        if let end = selectionEndRect(in: textView, range: range), visible.intersects(end) {
+            return (textView, end)
         }
+        guard let layout = textView.layoutManager, let container = textView.textContainer else { return fallback }
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         let origin = textView.textContainerOrigin
-        func rect(_ characters: NSRange) -> NSRect {
-            let glyphs = layout.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
-            return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
-        }
-        // 选区末尾的换行和空白不算，箭头指向最后一个可见的字。
-        let text = textView.string as NSString
-        var end = NSMaxRange(range)
-        while end > range.location,
-              let scalar = UnicodeScalar(text.character(at: end - 1)),
-              CharacterSet.whitespacesAndNewlines.contains(scalar) { end -= 1 }
-        if end > range.location {
-            let last = rect(text.rangeOfComposedCharacterSequence(at: end - 1))
-            if visible.intersects(last) {
-                return (textView, NSRect(x: last.maxX - 1, y: last.minY, width: 2, height: last.height))
-            }
-        }
-        // 末尾滚出了视口：贴在选区可见部分的右下角。
-        let shown = rect(range).intersection(visible)
+        let shown = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            .offsetBy(dx: origin.x, dy: origin.y).intersection(visible)
         guard !shown.isNull, !shown.isEmpty else { return fallback }
-        return (textView, NSRect(x: shown.maxX - 1, y: shown.maxY - 20, width: 2, height: 20))
+        return (textView, NSRect(x: shown.maxX - 20, y: shown.maxY - 20, width: 20, height: 20))
+    }
+
+    /// 选中文字整体的矩形（可见部分），用来决定 AI 小窗的光从哪个方向扫过来。预览里没有这个信息，返回 nil。
+    func rewriteSelectionRect(previewContext: PreviewContext?) -> (view: NSView, rect: NSRect)? {
+        guard previewContext == nil, mode != .read else { return nil }
+        let textView = editor.textView
+        let range = textView.selectedRange()
+        guard range.length > 0, let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let origin = textView.textContainerOrigin
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            .offsetBy(dx: origin.x, dy: origin.y).intersection(textView.visibleRect)
+        return rect.isNull || rect.isEmpty ? nil : (textView, rect)
     }
 
     /// 切换范围时重新取原文，同时让上一次范围的生成结果失效。
@@ -829,8 +841,78 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        updateEditorAIButton()
         guard mode == .split, fileURL != nil else { return }
         preview.highlightLine(editor.caretLine)
+    }
+
+    // MARK: - 选区旁的 AI 按钮
+
+    private var canShowAIButton: Bool {
+        canEditDocument && canRewrite && view.window != nil
+    }
+
+    @objc private func editorScrolled() { updateEditorAIButton() }
+
+    /// 鼠标拖选时不跟着跑，松开后（编辑器的 mouseDown 返回时）再出现。键盘改选区（⇧ 方向键）随时更新。
+    func updateEditorAIButton() {
+        let textView = editor.textView
+        let range = textView.selectedRange()
+        guard canShowAIButton, mode != .read, range.length > 0, !textView.isTrackingMouse,
+              let end = selectionEndRect(in: textView, range: range),
+              textView.visibleRect.intersects(end) else {
+            editorAIButton.isHidden = true
+            return
+        }
+        editorAIButton.frame = SelectionAIButton.frame(below: end, in: textView.visibleRect, flipped: textView.isFlipped)
+        editorAIButton.isHidden = false
+    }
+
+    /// 选区最后一个可见字的矩形（文本视图坐标），末尾的空白和换行不算。
+    func selectionEndRect(in textView: NSTextView, range: NSRange) -> NSRect? {
+        guard let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
+        let text = textView.string as NSString
+        var end = NSMaxRange(range)
+        while end > range.location, let scalar = UnicodeScalar(text.character(at: end - 1)),
+              CharacterSet.whitespacesAndNewlines.contains(scalar) { end -= 1 }
+        guard end > range.location else { return nil }
+        let glyphs = layout.glyphRange(forCharacterRange: text.rangeOfComposedCharacterSequence(at: end - 1),
+                                       actualCharacterRange: nil)
+        let origin = textView.textContainerOrigin
+        return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    private func previewSelectionChanged(_ end: NSRect?) {
+        let web = preview.webView
+        guard let end, canShowAIButton, mode != .source else {
+            previewAIButton.isHidden = true
+            return
+        }
+        previewAIButton.frame = SelectionAIButton.frame(below: end, in: web.bounds, flipped: web.isFlipped)
+        previewAIButton.isHidden = false
+    }
+
+    func hideAIButtons() {
+        editorAIButton.isHidden = true
+        previewAIButton.isHidden = true
+    }
+
+    @objc private func aiButtonTapped(_ sender: SelectionAIButton) {
+        let fromPreview = sender === previewAIButton
+        hideAIButtons()
+        onAIButton?(fromPreview)
+    }
+
+    /// 预览的 AI 按钮：和右键一样先向网页要选区，再弹小窗。小窗贴在按钮的位置。
+    func rewriteFromPreviewButton() {
+        let point = NSPoint(x: previewAIButton.frame.minX, y: previewAIButton.frame.midY)
+        withPreviewContext(current: true) { doc, context in
+            guard context.selected, context.range != nil else {
+                return doc.showPreviewIssue("无法准确定位选区，未发送内容。请在源码中选中文字后再试。")
+            }
+            doc.preview.webView.setContextPoint(point)
+            doc.onPreviewRewrite?(context)
+        }
     }
 }
 

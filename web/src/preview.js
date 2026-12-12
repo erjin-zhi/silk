@@ -700,6 +700,15 @@ window.silk = {
   contextTarget(source) {
     return source === text ? contextTarget : null;
   },
+  /** AI 按钮用：当前选区对应的源码范围。 */
+  selectionTarget(source) {
+    if (source !== text) return null;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    const line = (el && lineOf(el)) ?? Math.floor(yToLine(window.scrollY));
+    return { line, ...sourceSelection(root, text) };
+  },
   /** 换文件：清空重渲染，滚到指定行。 */
   setDocument(source, baseURL, line) {
     base.href = baseURL;
@@ -738,5 +747,42 @@ window.silk = {
     }
   },
 };
+
+// ---------- 选区旁的 AI 按钮：把选区末尾的位置报给原生端 ----------
+
+let selectionFrame = 0;
+let selectionShown = false;
+let selecting = false;
+
+function reportSelection() {
+  selectionFrame = 0;
+  const selection = window.getSelection();
+  const range = !selecting && selection && !selection.isCollapsed && selection.rangeCount === 1 ? selection.getRangeAt(0) : null;
+  const rects = range && root.contains(range.commonAncestorContainer) ? [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : [];
+  const end = rects.at(-1);
+  if (!end || !selection.toString().trim()) {
+    if (selectionShown) post({ type: 'selection' });
+    selectionShown = false;
+    return;
+  }
+  selectionShown = true;
+  post({ type: 'selection', x: end.right, y: end.top, height: end.height });
+}
+
+function scheduleSelection() {
+  if (!selectionFrame) selectionFrame = requestAnimationFrame(reportSelection);
+}
+
+// 拖选过程中不显示，松开鼠标再出现；键盘调整选区时随时更新。
+document.addEventListener('mousedown', (event) => {
+  if (event.button === 0) selecting = true;
+});
+document.addEventListener('mouseup', () => {
+  selecting = false;
+  scheduleSelection();
+});
+document.addEventListener('selectionchange', scheduleSelection);
+window.addEventListener('scroll', () => selectionShown && scheduleSelection(), { passive: true });
+window.addEventListener('resize', () => selectionShown && scheduleSelection());
 
 post({ type: 'ready' });

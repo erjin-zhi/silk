@@ -249,7 +249,7 @@ timeout = 180
 
 保存配置后，已打开的小窗会刷新模型列表。查看「Silk → 查看默认配置」末尾的注释，可找到 Claude、通义千问、Ollama、LM Studio 等服务的示例。
 
-**怎么用。** 在编辑器或预览里选中一段，右键选「AI 改写…」（或按 `⌃⌘A`），选区旁边会弹出一个小窗，顶部引用你选中的文字。在输入框里直接写想怎么改，例如「润色一下，口语化一点」「精简到 300 字以内」，回车开始。没有选区时处理全文，有选区时也可以在小窗里切到「全文」。最近用过的要求记在输入框的下拉里。小窗里会显示「发送到」的主机名。
+**怎么用。** 在编辑器或预览里选中一段，点选区末尾出现的「AI」小按钮，或者右键选「AI 改写…」（也可以按 `⌃⌘A`）。选区旁边会弹出一个小窗，打开时边缘会亮起一圈炫彩光（系统开了「减少动态效果」时只淡入淡出）。小窗顶部引用你选中的文字，右侧是固定的「选中 / 全文」切换。在输入框里直接写想怎么改，例如「润色一下，口语化一点」「精简到 300 字以内」，回车开始。没有选区时处理全文，「选中」那一格是灰的。最近用过的要求记在输入框的下拉里。小窗里会显示「发送到」的主机名。
 
 生成完在小窗里直接看对比（删掉的标红，新增的标绿），也可以切到「结果」看改写后的全文。再按一次回车替换，改一下要求再回车就重新生成。生成中或已有结果时点到别处不会关掉小窗，按 Esc 或「取消」关闭。
 
@@ -349,11 +349,11 @@ swift scripts/debug.swift action=export format=pdf template=专业汇报 page=a4
 swift scripts/debug.swift action=export format=pdf path=/tmp/silk-standard.pdf
 ```
 
-打开一篇有正文的文档后，可用下面的命令选中一段文字，再弹出 AI 改写小窗并填好要求。调试指令只打开小窗，不发送请求。
+打开一篇有正文的文档后，可用下面的命令选中一段文字，再弹出 AI 改写小窗并填好要求。`glowAt` 可选，让开场光圈停在某一秒方便截图。调试指令只打开小窗，不发送请求。
 
 ```bash
 swift scripts/debug.swift action=select text=第二段开头
-swift scripts/debug.swift action=aiRewrite instruction=润色一下
+swift scripts/debug.swift action=aiRewrite instruction=润色一下 glowAt=0.12
 swift scripts/debug.swift action=snapshot path=/tmp/silk-ai.png
 ```
 

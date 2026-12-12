@@ -341,6 +341,28 @@ final class MarkdownTextView: NSTextView {
         return canFormat
     }
 
+    // 文本视图在鼠标移动时会把光标设回竖线，盖掉 AI 按钮的箭头。鼠标在按钮上时让开。
+    override func mouseMoved(with event: NSEvent) {
+        if SelectionAIButton.covers(self, at: event.locationInWindow) { return NSCursor.arrow.set() }
+        super.mouseMoved(with: event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if SelectionAIButton.covers(self, at: event.locationInWindow) { return NSCursor.arrow.set() }
+        super.cursorUpdate(with: event)
+    }
+
+    /// 正在用鼠标拖选。NSTextView 的 mouseDown 会一直跟踪到松开鼠标才返回。
+    private(set) var isTrackingMouse = false
+
+    override func mouseDown(with event: NSEvent) {
+        isTrackingMouse = true
+        super.mouseDown(with: event)
+        isTrackingMouse = false
+        // 松开后选区不一定再变，主动通知一次，AI 按钮好出现。
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: self)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
         guard isEditable else { return menu }

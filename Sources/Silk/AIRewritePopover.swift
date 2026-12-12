@@ -84,7 +84,9 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
         let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         quote.textColor = .secondaryLabelColor
         quote.lineBreakMode = .byTruncatingTail
-        quote.maximumNumberOfLines = 2
+        // 只占一行，高度固定，切换范围时小窗不会跳。
+        quote.maximumNumberOfLines = 1
+        quote.usesSingleLineMode = true
         quote.cell?.truncatesLastVisibleLine = true
         quote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         quote.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -93,7 +95,8 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
         scope.target = self
         scope.action = #selector(changeScope)
         scope.setAccessibilityLabel("范围")
-        scope.isHidden = !selectionAvailable
+        // 没有选区也照样显示，只是「选中」不能点，位置始终不变。
+        scope.setEnabled(selectionAvailable, forSegment: 0)
         instruction.placeholderString = "想怎么改？例如：口语化一点"
         instruction.setAccessibilityLabel("要求")
         instruction.completes = true
@@ -154,9 +157,13 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
         empty.addArrangedSubview(note)
         empty.addArrangedSubview(NSStackView(views: [copyExampleButton, open]))
 
+        // 引用占满左边、超长截断，「选中 / 全文」钉在右边，引用长短都不会把它挤动。
         let header = NSStackView(views: [quote, scope])
-        header.alignment = .firstBaseline
+        header.alignment = .centerY
+        header.distribution = .fill
         header.spacing = 8
+        scope.setContentHuggingPriority(.required, for: .horizontal)
+        scope.setContentCompressionResistancePriority(.required, for: .horizontal)
         let model = NSStackView(views: [provider, host])
         model.spacing = 6
         let buttons = NSStackView(views: [display, NSView(), copyButton, regenerate, cancelButton, primary])
@@ -182,6 +189,32 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
     override func viewDidAppear() {
         super.viewDidAppear()
         view.window?.makeFirstResponder(instruction)
+        playGlow()
+    }
+
+    /// 打开时沿小窗边缘亮起一圈炫彩光，播完自己移除，不挡点击。
+    private(set) weak var glow: SiriGlowView?
+    /// 光从哪个方向铺开（弧度，以小窗中心为原点），由弹出的地方根据箭头位置设置。默认从上边。
+    /// 弹出框可能在 show 里就出现了，所以这里也同步给正在播放的光圈。
+    var glowStartAngle: CGFloat = .pi / 2 {
+        didSet { glow?.startAngle = glowStartAngle }
+    }
+
+    private func playGlow() {
+        guard glow == nil else { return }
+        // 小窗弹出后高度还会按内容调整，用约束贴住四边，光圈始终围满整个小窗。
+        let glow = SiriGlowView(frame: view.bounds)
+        glow.translatesAutoresizingMaskIntoConstraints = false
+        glow.startAngle = glowStartAngle
+        view.addSubview(glow, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            glow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            glow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            glow.topAnchor.constraint(equalTo: view.topAnchor),
+            glow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        self.glow = glow
+        glow.play()
     }
 
     override func viewWillDisappear() {
@@ -286,7 +319,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
         host.stringValue = model.map { "发送到 \($0.host)" } ?? ""
         host.toolTip = host.stringValue
         status.isHidden = status.stringValue.isEmpty
-        scope.isEnabled = !running && selectionAvailable
+        scope.isEnabled = !running
         instruction.isEnabled = !running
         primary.title = running ? "停止" : replaceable ? "替换" : "开始"
         primary.isEnabled = running || (replaceable ? !truncated && !stale : canStart)
@@ -306,9 +339,8 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
             quote.stringValue = "「\(flat)」"
             quote.toolTip = target.original
         } else {
-            let hint = selectionAvailable ? "" : "（选中一段可以只改那一段）"
-            quote.stringValue = "全文 · \(whole.body.count.formatted()) 字" + hint
-            quote.toolTip = nil
+            quote.stringValue = "全文 · \(whole.body.count.formatted()) 字"
+            quote.toolTip = selectionAvailable ? nil : "在编辑器里选中一段，可以只改那一段"
         }
         scope.selectedSegment = target.selection ? 0 : 1
     }

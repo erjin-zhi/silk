@@ -129,22 +129,10 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         let text = "---\ntitle: 不发送\n---\n正文🌱"
         let (store, _, sheet) = try prepare(config: "", text: text)
         defer { close(sheet, store) }
-        #expect(sheet.scope.isHidden)
-        #expect(sheet.quote.stringValue == "全文 · 3 字（选中一段可以只改那一段）")
+        #expect(!sheet.scope.isHidden && sheet.scope.selectedSegment == 1)
+        #expect(!sheet.scope.isEnabled(forSegment: 0) && sheet.scope.isEnabled(forSegment: 1))
+        #expect(sheet.quote.stringValue == "全文 · 3 字")
         #expect(sheet.view.fittingSize.width == AIRewritePopover.width)
-    }
-
-    @Test func popoverOpensToTheLowerRightOfTheSelectionEndAndStaysVisible() {
-        let visible = NSRect(x: 0, y: 100, width: 800, height: 600)
-        let width = AIRewritePopover.width
-        let middle = WorkspaceWindowController.lowerRight(of: NSRect(x: 300, y: 260, width: 2, height: 18), in: visible)
-        #expect(middle == NSRect(x: 278, y: 260, width: width, height: 18))
-        let nearRight = WorkspaceWindowController.lowerRight(of: NSRect(x: 780, y: 260, width: 2, height: 18), in: visible)
-        #expect(nearRight.maxX == visible.maxX)
-        let nearLeft = WorkspaceWindowController.lowerRight(of: NSRect(x: 4, y: 260, width: 2, height: 18), in: visible)
-        #expect(nearLeft.minX == visible.minX)
-        let narrow = WorkspaceWindowController.lowerRight(of: .zero, in: NSRect(x: 0, y: 0, width: 200, height: 300))
-        #expect(narrow.width == 200 && narrow.minX == 0)
     }
 
     @Test(arguments: [60_000, 60_001])

@@ -9,6 +9,8 @@ import WebKit
 ///   {"action": "open", "path": "/some/file.md"}
 ///   {"action": "aiRewrite", "instruction": "润色一下"}    弹出改写小窗并填好要求，不发请求
 ///   {"action": "select", "text": "第二件事"}    在编辑器里选中第一处匹配的文字
+///   {"action": "aiRewrite", "glowAt": "0.12"}    光圈停在第 0.12 秒那一帧，方便截图
+///   {"action": "closePopover"}    关掉 AI 改写小窗
 ///   {"action": "mode", "mode": "split"}
 ///   {"action": "previewScroll", "y": "1200"}  模拟用户滚预览
 ///   {"action": "editorScroll", "y": "800"}    模拟用户滚编辑器
@@ -65,7 +67,13 @@ enum DebugHooks {
         case "open":
             if let path = info["path"] { (NSApp.delegate as? AppDelegate)?.open(URL(fileURLWithPath: path)) }
         case "aiRewrite":
+            // 小窗出现后才开始播光圈，冻结的时间点要留到那时候。
+            SiriGlowView.debugHoldTime = info["glowAt"].flatMap(Double.init)
             controller?.presentRewrite(instruction: info["instruction"] ?? "")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SiriGlowView.debugHoldTime = nil }
+        case "closePopover":
+            controller?.rewritePopover?.performClose(nil)
+            controller?.rewritePopover?.close()
         case "select":
             if let text = info["text"], let tv = findEditor(in: window?.contentView)?.textView {
                 let range = (tv.string as NSString).range(of: text)
