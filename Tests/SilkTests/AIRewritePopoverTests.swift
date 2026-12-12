@@ -245,6 +245,58 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         #expect(doc.isDirty)
     }
 
+    @Test func newSelectionReplacesQuoteAndOldResult() async throws {
+        let (store, doc, sheet) = try prepare(config: provider("rewrite"), selected: true)
+        defer { close(sheet, store) }
+        var notified = 0
+        doc.onRewriteSelectionChange = { _, _ in notified += 1 }
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" }
+        let editor = try #require(textView(in: doc.view))
+        // 编辑器选区变了会通知窗口；选的还是原来那段、只选到空白都不换。
+        editor.setSelectedRange((doc.text as NSString).range(of: "后文"))
+        #expect(notified == 1)
+        #expect(sheet.followSelection(previewContext: nil))
+        #expect(sheet.quote.stringValue == "「后文」")
+        #expect(sheet.primary.title == "开始" && sheet.output.string.isEmpty)
+        #expect(sheet.instruction.stringValue == "润色一下")
+        #expect(!sheet.followSelection(previewContext: nil))
+        editor.setSelectedRange(NSRange(location: 2, length: 1))
+        #expect(!sheet.followSelection(previewContext: nil))
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" }
+        click(sheet.primary)
+        #expect(doc.text == "前文\n原文\n新的内容")
+    }
+
+    @Test func newSelectionAfterWholeDocumentSwitchesBackToSelection() throws {
+        let (store, doc, sheet) = try prepare(config: provider("rewrite"))
+        defer { close(sheet, store) }
+        #expect(!sheet.scope.isEnabled(forSegment: 0))
+        let editor = try #require(textView(in: doc.view))
+        editor.setSelectedRange((doc.text as NSString).range(of: "原文"))
+        #expect(sheet.followSelection(previewContext: nil))
+        #expect(sheet.scope.isEnabled(forSegment: 0) && sheet.scope.selectedSegment == 0)
+        // 手动切回全文后，同一个选区再报一次不会又被拉回「选中」。
+        sheet.scope.selectedSegment = 1
+        _ = sheet.scope.sendAction(sheet.scope.action, to: sheet.scope.target)
+        #expect(sheet.quote.stringValue.hasPrefix("全文"))
+        #expect(!sheet.followSelection(previewContext: nil))
+        #expect(sheet.scope.selectedSegment == 1)
+    }
+
+    @Test func runningGenerationKeepsItsSelection() async throws {
+        let (store, doc, sheet) = try prepare(config: provider("wait-follow"), selected: true)
+        defer { close(sheet, store) }
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "停止" }
+        let editor = try #require(textView(in: doc.view))
+        editor.setSelectedRange((doc.text as NSString).range(of: "后文"))
+        #expect(!sheet.followSelection(previewContext: nil))
+        #expect(sheet.quote.stringValue == "「原文」")
+        click(sheet.primary)
+    }
+
     @Test func truncatedResultCanOnlyBeCopiedOrRegenerated() async throws {
         let (store, doc, sheet) = try prepare(config: provider("short"))
         defer { close(sheet, store) }

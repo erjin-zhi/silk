@@ -28,7 +28,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
     private var truncated = false
     private var stale = false
     private var models: [AIProvider] = []
-    private let selectionAvailable: Bool
+    private var selectionAvailable: Bool
     private var closed = false
     private var prompt: AIPrompt
     /// 小窗关掉时通知窗口，好让下一次能再弹。
@@ -343,6 +343,21 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
             quote.toolTip = selectionAvailable ? nil : "在编辑器里选中一段，可以只改那一段"
         }
         scope.selectedSegment = target.selection ? 0 : 1
+    }
+
+    /// 小窗开着时用户又选了一段：没在生成就换成新选区，要求保留，旧结果作废。换了返回 true。
+    @discardableResult
+    func followSelection(previewContext: PreviewContext?) -> Bool {
+        guard !closed, task == nil, let next = document.followRewriteSelection(previewContext: previewContext) else {
+            return false
+        }
+        target = next
+        prompt = AIPrompt(original: next.original, selection: true)
+        selectionAvailable = true
+        scope.setEnabled(true, forSegment: 0)
+        updateScope()
+        resetOutput()
+        return true
     }
 
     @objc private func changeScope() {

@@ -752,6 +752,7 @@ window.silk = {
 
 let selectionFrame = 0;
 let selectionShown = false;
+let lastRange = null;
 let selecting = false;
 
 function reportSelection() {
@@ -763,19 +764,27 @@ function reportSelection() {
   if (!end || !selection.toString().trim()) {
     if (selectionShown) post({ type: 'selection' });
     selectionShown = false;
+    lastRange = null;
     return;
   }
   selectionShown = true;
-  post({ type: 'selection', x: end.right, y: end.top, height: end.height });
+  // 滚动只是挪了位置，选区本身没变时带上 same，原生端不会当成重新选了文字。
+  const same = lastRange !== null && range.compareBoundaryPoints(Range.START_TO_START, lastRange) === 0
+    && range.compareBoundaryPoints(Range.END_TO_END, lastRange) === 0;
+  lastRange = range.cloneRange();
+  post({ type: 'selection', x: end.right, y: end.top, height: end.height, same });
 }
 
 function scheduleSelection() {
-  if (!selectionFrame) selectionFrame = requestAnimationFrame(reportSelection);
+  // 用定时器而不是动画帧：AI 小窗弹出后网页可能不再出帧，选区变化就报不出去了。
+  if (!selectionFrame) selectionFrame = setTimeout(reportSelection, 16);
 }
 
 // 拖选过程中不显示，松开鼠标再出现；键盘调整选区时随时更新。
 document.addEventListener('mousedown', (event) => {
   if (event.button === 0) selecting = true;
+  // 用鼠标重新选：哪怕选的还是同一段，也算一次新的选择。
+  lastRange = null;
 });
 document.addEventListener('mouseup', () => {
   selecting = false;

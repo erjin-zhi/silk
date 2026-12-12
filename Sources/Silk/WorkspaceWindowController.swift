@@ -117,6 +117,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             self?.presentRewrite(previewContext: context)
         }
         docView.onCompare = { [weak self] in self?.compareWithDisk(nil) }
+        docView.onRewriteSelectionChange = { [weak self] context, focus in
+            self?.rewriteSelectionChanged(previewContext: context, focus: focus)
+        }
         docView.onAIButton = { [weak self] fromPreview in
             if fromPreview { self?.docView.rewriteFromPreviewButton() } else { self?.presentRewrite() }
         }
@@ -452,6 +455,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             let fromVertical = abs(abs(angle) - .pi / 2)
             content.glowStartAngle = fromVertical >= tilt ? angle
                 : (dy >= 0 ? .pi / 2 : -.pi / 2) + (dx >= 0 ? -1 : 1) * (dy >= 0 ? 1 : -1) * tilt
+        }
+    }
+
+    /// 小窗开着时重新选了文字：小窗换成新选区，挪到新选区旁边。鼠标选完把焦点还给要求输入框，回车就能生成。
+    private func rewriteSelectionChanged(previewContext: PreviewContext?, focus: Bool) {
+        guard let popover = rewritePopover, popover.isShown,
+              let content = popover.contentViewController as? AIRewritePopover,
+              content.followSelection(previewContext: previewContext) else { return }
+        let anchor = docView.rewriteAnchor(previewContext: previewContext)
+        popover.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
+        if focus, let popupWindow = content.view.window {
+            popupWindow.makeKey()
+            popupWindow.makeFirstResponder(content.instruction)
         }
     }
 

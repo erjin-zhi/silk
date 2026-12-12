@@ -77,6 +77,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     var onModeChange: ((ViewMode) -> Void)?
     var onOpenLink: ((URL, String?) -> Void)?
     var onPreviewRewrite: ((PreviewContext) -> Void)?
+    /// AI 小窗开着时又选了别的文字（编辑器传 nil，预览传网页选区）。`focus` 为 true 表示是鼠标选的，小窗可以把焦点拿回去。
+    var onRewriteSelectionChange: ((_ previewContext: PreviewContext?, _ focus: Bool) -> Void)?
     /// 文件被删除、保存失败等需要告诉窗口的状态变化。
     var onSessionChange: (() -> Void)?
 
@@ -161,7 +163,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         preview.onClick = { [weak self] line in self?.previewDidClick(line) }
         preview.onLink = { [weak self] url, wiki in self?.onOpenLink?(url, wiki) }
         preview.webView.onContextMenu = { [weak self] menu in self?.addPreviewActions(to: menu) }
-        preview.onSelection = { [weak self] end in self?.previewSelectionChanged(end) }
+        preview.onSelection = { [weak self] end, same in self?.previewSelectionChanged(end, same: same) }
         editor.textView.addSubview(editorAIButton)
         preview.webView.addSubview(previewAIButton)
         NotificationCenter.default.addObserver(self, selector: #selector(editorScrolled), name: NSView.boundsDidChangeNotification,
@@ -656,6 +658,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     private var rewriting: RewriteTarget?
     var isRewriting: Bool { rewriting != nil }
+    /// 正在把结果写回。写回会改选区，这时不能当成用户重新选了文字。
+    private var applyingRewrite = false
 
     var canRewrite: Bool {
         canEditDocument && !AIPrompt(original: editor.string, selection: false).body.allSatisfy(\.isWhitespace)
@@ -744,6 +748,22 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         return target
     }
 
+    /// 小窗开着时用户又选了一段：换成新选区，旧的目标随之失效。选区没变、只选到空白、正在写回时返回 nil。
+    func followRewriteSelection(previewContext: PreviewContext?) -> RewriteTarget? {
+        guard let rewriting, !applyingRewrite else { return nil }
+        let range: NSRange?
+        if let previewContext {
+            range = mode != .source ? previewContext.range : nil
+        } else {
+            let selected = editor.textView.selectedRange()
+            range = mode != .read && selected.length > 0 ? selected : nil
+        }
+        guard let range, NSMaxRange(range) <= text.utf16.count,
+              rewriting.selectedRange != range,
+              !(text as NSString).substring(with: range).allSatisfy(\.isWhitespace) else { return nil }
+        return captureRewrite(selection: true, selectedRange: range)
+    }
+
     func endRewrite() {
         rewriting = nil
     }
@@ -766,6 +786,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         let range = target.range
         let selection = NSRange(location: range.location, length: target.selection ? result.utf16.count : 0)
         let edit = MarkdownEdit(range: range, replacement: result, selection: selection)
+        applyingRewrite = true
+        defer { applyingRewrite = false }
         guard editor.textView.apply(edit, actionName: "AI 改写") else { return false }
         if !target.selection {
             previewTopLine = 0
@@ -842,6 +864,10 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     func textViewDidChangeSelection(_ notification: Notification) {
         updateEditorAIButton()
+        if isRewriting, !editor.textView.isTrackingMouse {
+            let mouse = [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(NSApp.currentEvent?.type)
+            onRewriteSelectionChange?(nil, mouse)
+        }
         guard mode == .split, fileURL != nil else { return }
         preview.highlightLine(editor.caretLine)
     }
@@ -882,8 +908,18 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
     }
 
-    private func previewSelectionChanged(_ end: NSRect?) {
+    private func previewSelectionChanged(_ end: NSRect?, same: Bool = false) {
         let web = preview.webView
+        if let end, !same, isRewriting, mode != .source, let session {
+            // 小窗开着：向网页要新选区在源码里的位置，交给小窗换过去，箭头指着选区末尾。
+            let source = text
+            preview.contextTarget(source: source, current: true) { [weak self] context in
+                guard let self, self.isRewriting, self.mode != .source, session === self.session,
+                      self.text.utf8.elementsEqual(source.utf8), let context, context.range != nil else { return }
+                web.setContextPoint(NSPoint(x: end.maxX, y: end.maxY))
+                self.onRewriteSelectionChange?(context, true)
+            }
+        }
         guard let end, canShowAIButton, mode != .source else {
             previewAIButton.isHidden = true
             return

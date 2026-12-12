@@ -37,7 +37,8 @@ final class PreviewController: NSObject, WKNavigationDelegate {
     var onScroll: ((Double) -> Void)?
     var onClick: ((Int) -> Void)?
     /// 预览里选区末尾的位置（网页视图坐标，已按缩放换算），没有选区时为 nil。
-    var onSelection: ((NSRect?) -> Void)?
+    /// `same` 表示只是滚动挪了位置，选的还是那段。
+    var onSelection: ((_ end: NSRect?, _ same: Bool) -> Void)?
     var onLink: ((URL, String?) -> Void)?
 
     private(set) var ready = false
@@ -312,12 +313,13 @@ final class PreviewController: NSObject, WKNavigationDelegate {
         case "selection":
             guard let x = message["x"] as? Double, let y = message["y"] as? Double,
                   let height = message["height"] as? Double else {
-                onSelection?(nil)
+                onSelection?(nil, false)
                 return
             }
             // 网页坐标以左上角为原点、单位是 CSS 像素，WKWebView 本身也是翻转坐标。
             let zoom = webView.pageZoom
-            onSelection?(NSRect(x: x * zoom - 1, y: y * zoom, width: 1, height: height * zoom))
+            onSelection?(NSRect(x: x * zoom - 1, y: y * zoom, width: 1, height: height * zoom),
+                         message["same"] as? Bool ?? false)
         case "copy":
             if let text = message["text"] as? String {
                 NSPasteboard.general.clearContents()
