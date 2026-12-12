@@ -18,6 +18,87 @@ extension ConfigIssue {
     }
 }
 
+/// 引用展开与文件读写分离，所有值保留定义处的位置，便于校验和解析贴纸路径。
+enum ConfigIncludes {
+    static func load(_ main: URL, home: URL, resolve: (URL) -> URL, read: (URL) -> ParsedConfig?)
+        -> (config: ParsedConfig, files: Set<URL>) {
+        var result = ParsedConfig()
+        var files = Set<URL>()
+        var sections: [String: Int] = [:]
+
+        func merge(_ table: ConfigTable) {
+            // 数组项原样接在后面，由各类配置共用的合并规则处理重名、覆盖和隐藏。
+            if table.array {
+                result.tables.append(table)
+            } else if let index = sections[table.name] {
+                for (key, field) in table.fields.sorted(by: { $0.value.location.line < $1.value.location.line }) {
+                    if result.tables[index].fields[key] == nil {
+                        result.tables[index].fields[key] = field
+                    } else {
+                        let name = table.name.isEmpty ? key : "\(table.name).\(key)"
+                        result.issues.append(field.location.issue("配置项 \(name) 重复，已保留第一次的设置"))
+                    }
+                }
+            } else {
+                sections[table.name] = result.tables.count
+                result.tables.append(table)
+            }
+        }
+
+        func visit(_ file: URL, from origin: ConfigLocation, optional: Bool, parents: Set<String>) {
+            let real = resolve(file)
+            guard !parents.contains(real.path) else {
+                result.issues.append(origin.issue("config-file 循环引用了 \(file.lastPathComponent)"))
+                return
+            }
+            guard parents.count <= 3 else {
+                result.issues.append(origin.issue("config-file 最多可以引用 3 层"))
+                return
+            }
+            // 可选文件即使暂不存在也要监视，链接本身和它的目标都可能被替换。
+            files.insert(file)
+            files.insert(real)
+            guard let parsed = read(file) else {
+                if !optional { result.issues.append(origin.issue("找不到引用的配置文件 \(file.lastPathComponent)")) }
+                return
+            }
+            result.issues += parsed.issues
+            if parsed.fatal { result.fatal = true }
+            var include: ConfigField?
+            for var table in parsed.tables {
+                if let field = table.fields.removeValue(forKey: "config-file") {
+                    if table.name.isEmpty { include = field }
+                    else { result.issues.append(field.location.issue("config-file 只能写在顶层，放在所有表之前")) }
+                }
+                merge(table)
+            }
+            guard let include else { return }
+            let paths: [String]
+            switch include.value {
+            case .string(let path): paths = [path]
+            case .strings(let list): paths = list
+            default:
+                result.issues.append(include.location.issue("config-file 要填写文件路径或字符串数组"))
+                return
+            }
+            for path in paths {
+                let optional = path.hasPrefix("?")
+                let name = optional ? String(path.dropFirst()) : path
+                guard !name.isEmpty, !name.utf8.contains(0) else {
+                    result.issues.append(include.location.issue("config-file 中的路径无效"))
+                    continue
+                }
+                let target = name.hasPrefix("~/") ? home.appending(path: String(name.dropFirst(2)))
+                    : URL(filePath: name, relativeTo: file.deletingLastPathComponent()).absoluteURL
+                visit(target.standardizedFileURL, from: include.location, optional: optional, parents: parents.union([real.path]))
+            }
+        }
+
+        visit(main, from: ConfigLocation(file: main, line: 1), optional: true, parents: [])
+        return (result, files)
+    }
+}
+
 @MainActor
 final class ConfigStore: NSObject {
     static let shared: ConfigStore = {
@@ -42,52 +123,63 @@ final class ConfigStore: NSObject {
     }
 
     let url: URL
+    let environment: EnvironmentValue
     let defaults: UserDefaults
     private let bundle: Bundle
     private(set) var config = SilkConfig()
     private(set) var issues: [ConfigIssue] = []
     private var hasLoaded = false
     private var issuesWindow: ConfigIssuesWindow?
-    private var watcher: DirectoryWatcher?
+    private var monitoring = false
+    private var watchers: [String: DirectoryWatcher] = [:]
+    private var watchedPaths = Set<String>()
     private var reloadTask: Task<Void, Never>?
 
-    init(root: URL, defaults: UserDefaults = .standard, bundle: Bundle = .main) {
+    init(root: URL, defaults: UserDefaults = .standard, bundle: Bundle = .main,
+         environment: EnvironmentValue = .shared) {
+        self.environment = environment
         url = root.appending(path: "config.toml")
         self.defaults = defaults
         self.bundle = bundle
     }
 
     func start() {
-        stop()
-        let file = url.standardizedFileURL
-        watcher = DirectoryWatcher(url: file.deletingLastPathComponent()) { [weak self] paths, _ in
-            guard paths.contains(where: { URL(filePath: $0).standardizedFileURL.path == file.path }) else { return }
-            self?.reloadTask?.cancel()
-            self?.reloadTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(300))
-                if !Task.isCancelled { self?.reload() }
-            }
-        }
+        monitoring = true
         reload()
     }
 
     func stop() {
-        watcher?.stop()
-        watcher = nil
+        monitoring = false
+        watchers.values.forEach { $0.stop() }
+        watchers.removeAll()
+        watchedPaths.removeAll()
         reloadTask?.cancel()
     }
 
     isolated deinit { stop() }
 
-    func reload(manual: Bool = false) {
-        let builtins = read(Self.resource("default-config.toml", bundle: bundle))
-        var user = ParsedConfig()
-        if FileManager.default.fileExists(atPath: url.path) {
-            user = read(url)
-            do { try protect(url) }
-            catch { user.issues.append(ConfigLocation(file: url, line: 1).issue("无法收紧配置文件权限")) }
+    private func watch(_ files: Set<URL>) {
+        watchedPaths = Set(files.map { $0.standardizedFileURL.path })
+        let directories = Set(files.map { $0.deletingLastPathComponent().standardizedFileURL.path })
+        for path in Set(watchers.keys).subtracting(directories) { watchers.removeValue(forKey: path)?.stop() }
+        for path in directories where watchers[path] == nil {
+            watchers[path] = DirectoryWatcher(url: URL(filePath: path)) { [weak self] paths, _ in
+                guard let self, paths.contains(where: { self.watchedPaths.contains(URL(filePath: $0).standardizedFileURL.path) }) else { return }
+                reloadTask?.cancel()
+                reloadTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if !Task.isCancelled { self?.reload() }
+                }
+            }
         }
+    }
 
+    func reload(manual: Bool = false) {
+        environment.clearCache()
+        let builtins = read(Self.resource("default-config.toml", bundle: bundle))
+        let (user, files) = ConfigIncludes.load(url, home: .homeDirectory, resolve: { $0.resolvingSymlinksInPath() },
+                                                read: readUserFile)
+        if monitoring { watch(files) }
         var problems = builtins.issues + user.issues
         if !user.fatal || !hasLoaded {
             config = SilkConfig.load(builtins: builtins, user: user.fatal ? ParsedConfig() : user, issues: &problems)
@@ -97,7 +189,23 @@ final class ConfigStore: NSObject {
         issues = problems
         NotificationCenter.default.post(name: .silkConfigDidChange, object: self)
         if issues.isEmpty { issuesWindow?.close() }
-        else if manual || (watcher != nil && changed) { showIssues() }
+        else if manual || (monitoring && changed) { showIssues() }
+    }
+
+    private func readUserFile(_ file: URL) -> ParsedConfig? {
+        let location = ConfigLocation(file: file, line: 1)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: file.path) else { return nil }
+        let path = file.resolvingSymlinksInPath().path
+        // 目录、设备、命名管道等既不能当文本读取，也不能修改权限。
+        guard let attributes = try? fm.attributesOfItem(atPath: path),
+              attributes[.type] as? FileAttributeType == .typeRegular else {
+            return ParsedConfig(issues: [location.issue("配置文件必须是普通文件")])
+        }
+        var parsed = read(file)
+        do { try protect(file) }
+        catch { parsed.issues.append(location.issue("无法收紧配置文件权限")) }
+        return parsed
     }
 
     private func read(_ file: URL) -> ParsedConfig {
@@ -111,12 +219,23 @@ final class ConfigStore: NSObject {
 
     private func protect(_ file: URL) throws {
         let fm = FileManager.default
-        for (target, mode) in [(file.deletingLastPathComponent(), 0o700), (file, 0o600)] {
-            let path = target.resolvingSymlinksInPath().path
-            let permissions = try fm.attributesOfItem(atPath: path)[.posixPermissions] as? Int ?? 0
+        func tighten(_ path: String, type: FileAttributeType, mode: Int) throws {
+            let attributes = try fm.attributesOfItem(atPath: path)
+            guard attributes[.type] as? FileAttributeType == type else { throw CocoaError(.fileReadUnknown) }
+            let permissions = attributes[.posixPermissions] as? Int ?? 0
             if permissions & 0o077 != 0 {
                 try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: path)
             }
+        }
+        let real = file.resolvingSymlinksInPath()
+        try tighten(real.path, type: .typeRegular, mode: 0o600)
+        // 配置可引用任意路径，只在 Silk 自己的配置目录内收紧目录权限。
+        let folder = url.deletingLastPathComponent()
+        let root = folder.resolvingSymlinksInPath().path
+        let directory = real.deletingLastPathComponent().path
+        guard try fm.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType == .typeDirectory else { return }
+        if directory == root || directory.hasPrefix(root + "/") {
+            try tighten(directory, type: .typeDirectory, mode: 0o700)
         }
     }
 

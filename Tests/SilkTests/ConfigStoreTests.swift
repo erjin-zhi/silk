@@ -102,4 +102,129 @@ import Testing
         for _ in 0..<60 where !receipt.notified { try await Task.sleep(for: .milliseconds(50)) }
         #expect(receipt.notified)
     }
+
+    @Test func 引用按定义处目录和深度优先展开_支持主目录与绝对路径() {
+        let source = [
+            "/cfg/main": "config-file = ['sub/a', '~/c', '/shared/d']\n[[ai.provider]]\nname = '主'",
+            "/cfg/sub/a": "config-file = 'b'\n[[ai.provider]]\nname = '甲'",
+            "/cfg/sub/b": "[[ai.provider]]\nname = '乙'",
+            "/home/demo/c": "[[ai.provider]]\nname = '丙'",
+            "/shared/d": "[[ai.provider]]\nname = '丁'",
+        ]
+        let loaded = ConfigIncludes.load(URL(filePath: "/cfg/main"), home: URL(filePath: "/home/demo"), resolve: { $0 }) { file in
+            source[file.path].map { ConfigParser.parse($0, file: file) }
+        }
+        #expect(loaded.config.issues.isEmpty)
+        let names = loaded.config.tables.compactMap { $0.fields["name"]?.value }
+        #expect(names == ["主", "甲", "乙", "丙", "丁"].map(ConfigValue.string))
+        #expect(loaded.config.tables.first { $0.fields["name"]?.value == .string("乙") }?.location.file?.path == "/cfg/sub/b")
+    }
+
+    @Test func 必需和可选文件缺失_表中引用和错误类型都被忽略() {
+        let dir = TempDir()
+        dir.write("config.toml", "config-file = ['no.toml', '?maybe.toml']\n[recent]\nconfig-file = 'other.toml'\nfiles = 8")
+        dir.write("other.toml", "mode = 'read'")
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        #expect(store.config.mode == "last")
+        #expect(store.config.recent.files == 8)
+        #expect(store.issues.count == 2)
+        #expect(store.issues.contains { $0.location.line == 1 && $0.message.contains("no.toml") })
+        #expect(store.issues.contains { $0.location.line == 3 && $0.message.contains("顶层") })
+        dir.write("config.toml", "config-file = 10")
+        store.reload()
+        #expect(store.issues.count == 1)
+        #expect(store.issues.first?.message.contains("字符串数组") == true)
+    }
+
+    @Test func 跨文件相同设置保留首次_问题含相对文件名和行号() {
+        let dir = TempDir()
+        dir.write("config.toml", "mode = 'read'\nconfig-file = 'sub/extra.toml'\n[link]\nfile = 'finder'")
+        dir.write("sub/extra.toml", "# 注释\nmode = 'split'\n[link]\nfile = 'system'\nmarkdown = 'system'")
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        #expect(store.config.mode == "read")
+        #expect(store.config.link.file == "finder")
+        #expect(store.config.link.markdown == "system")
+        let problems = store.issues.map { $0.text(relativeTo: store.url) }
+        #expect(problems.count == 2)
+        #expect(problems.first?.hasPrefix("sub/extra.toml 第 2 行") == true)
+        #expect(problems.last?.hasPrefix("sub/extra.toml 第 4 行") == true)
+    }
+
+    @Test func 引用上限三层_识别符号链接循环() throws {
+        let dir = TempDir()
+        let main = dir.write("config.toml", "config-file = 'a'")
+        dir.write("a", "config-file = 'b'")
+        dir.write("b", "config-file = 'c'")
+        dir.write("c", "config-file = 'd'\nmode = 'split'")
+        dir.write("d", "appearance = 'dark'")
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        #expect(store.config.mode == "split")
+        #expect(store.config.appearance == "system")
+        #expect(store.issues.count == 1)
+        #expect(store.issues.first?.message.contains("3 层") == true)
+        try FileManager.default.createSymbolicLink(at: dir.url.appending(path: "again"), withDestinationURL: main)
+        dir.write("a", "config-file = 'again'\nmode = 'source'")
+        store.reload()
+        #expect(store.config.mode == "source")
+        #expect(store.issues.count == 1)
+        #expect(store.issues.first?.message.contains("循环") == true)
+    }
+
+    @Test func 引用文件损坏时保留整份上次配置_只收紧配置目录与文件权限() throws {
+        let dir = TempDir()
+        let secret = dir.write("shared/secret.toml", "mode = 'split'")
+        let external = secret.deletingLastPathComponent()
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: secret.path)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: external.path)
+        let main = dir.write("cfg/config.toml", "config-file = '../shared/secret.toml'\nappearance = 'dark'")
+        let store = ConfigStore(root: main.deletingLastPathComponent())
+        store.reload()
+        #expect(store.config.mode == "split")
+        #expect(store.issues.isEmpty)
+        #expect(try mode(secret) == 0o600)
+        #expect(try mode(external) == 0o755)
+        dir.write("cfg/config.toml", "config-file = '../shared/secret.toml'\nappearance = 'light'")
+        dir.write("shared/secret.toml", "editor-font = \"\"\"")
+        store.reload()
+        #expect(store.config.mode == "split")
+        #expect(store.config.appearance == "dark")
+        #expect(store.issues.first?.location.file?.lastPathComponent == "secret.toml")
+        dir.write("cfg/config.toml", "config-file = '../shared'")
+        store.reload()
+        #expect(store.issues.first?.message.contains("普通文件") == true)
+        #expect(try mode(external) == 0o755)
+    }
+
+    @Test func 新引用的其他目录文件被原子替换后自动重读() async throws {
+        let dir = TempDir()
+        let main = dir.write("cfg/config.toml", "mode = 'read'")
+        let store = ConfigStore(root: main.deletingLastPathComponent())
+        store.start()
+        defer { store.stop() }
+        dir.write("extras/mode.toml", "mode = 'source'")
+        dir.write("cfg/config.toml", "config-file = '../extras/mode.toml'")
+        for _ in 0..<60 where store.config.mode != "source" { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(store.config.mode == "source")
+        dir.write("extras/mode.toml", "mode = 'split'")
+        for _ in 0..<60 where store.config.mode != "split" { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(store.config.mode == "split")
+    }
+}
+
+extension ConfigStoreTests {
+    @Test func 引用模板使用定义处的相对路径() throws {
+        let dir = TempDir()
+        dir.write("config.toml", "config-file = 'templates/custom.toml'")
+        dir.write("templates/custom.toml", "[[image-template]]\nname = '贴纸'\nsticker = 'guide.png'")
+        let target = dir.url.appending(path: "templates/guide.png")
+        try FileManager.default.copyItem(at: ConfigStore.resource("xiaoxin-guide.png"), to: target)
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        #expect(store.issues.isEmpty)
+        #expect(store.config.templates.last?.sticker?.path == target.path)
+    }
 }
