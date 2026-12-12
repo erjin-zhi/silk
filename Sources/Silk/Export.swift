@@ -2,7 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// 导出 HTML / PDF、打印共用：把预览里渲染好的正文拼成一个独立的 HTML 文件。
+/// 导出 HTML、PDF、图片及打印共用：把预览里渲染好的正文拼成一个独立的 HTML 文件。
 /// 样式、公式字体、本地图片都嵌在文件里，拷到哪儿、用哪个浏览器打开都一样。一律用浅色。
 enum HTMLExport {
     /// 预览页交出来的正文。
@@ -181,7 +181,7 @@ enum HTMLExport {
     }
 }
 
-/// 在一个不显示的 WKWebView 里排版导出的 HTML，再交给系统打印或存成 PDF。
+/// 在一个不显示的 WKWebView 里排版导出的 HTML，供打印、PDF 和图片使用。
 /// 和屏幕上的预览分开：不受深色模式、大文档占位和对照模式的影响，分页也由 WebKit 按纸张来。
 @MainActor
 final class PrintRenderer: NSObject, WKNavigationDelegate {
@@ -202,12 +202,25 @@ final class PrintRenderer: NSObject, WKNavigationDelegate {
 
     /// 载入 HTML，等字体和图片都就绪。
     func load(_ html: String) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            loaded = continuation
-            webView.loadHTMLString(html, baseURL: nil)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                loaded = continuation
+                webView.loadHTMLString(html, baseURL: nil)
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.webView.stopLoading()
+                self.loaded?.resume(throwing: CancellationError())
+                self.loaded = nil
+            }
         }
         _ = try? await webView.callAsyncJavaScript(
-            "await document.fonts.ready; await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); return true",
+            """
+            for (const image of document.images) image.loading = 'eager';
+            await document.fonts.ready;
+            await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
+            return true;
+            """,
             contentWorld: .defaultClient
         )
     }
@@ -250,6 +263,11 @@ final class PrintRenderer: NSObject, WKNavigationDelegate {
     }
 
     // MARK: - WKNavigationDelegate
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loaded?.resume(throwing: WKError(.webContentProcessTerminated))
+        loaded = nil
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded?.resume()

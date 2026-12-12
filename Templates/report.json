@@ -1,0 +1,19 @@
+{
+  "id": "report",
+  "name": "专业汇报",
+  "order": 20,
+  "layout": "report",
+  "fontSize": 18,
+  "lineHeight": 1.72,
+  "padding": 48,
+  "colors": {
+    "text": "#2E3A46",
+    "secondary": "#5F6B78",
+    "heading": "#1B2733",
+    "accent": "#2F6FB5",
+    "link": "#2A66A8",
+    "line": "#DFE6EE",
+    "fill": "#F1F5FA",
+    "highlight": "#FCE9BE"
+  }
+}

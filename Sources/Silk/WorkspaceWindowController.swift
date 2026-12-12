@@ -321,6 +321,26 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     // MARK: - 导出
 
+    private var canExportImage: Bool {
+        docView.fileURL != nil && docView.text.contains { !$0.isWhitespace }
+    }
+
+    @objc func exportImage(_ sender: Any?) {
+        guard canExportImage, let window, window.attachedSheet == nil else { return }
+        let file = docView.fileURL
+        let name = exportName
+        let directory = exportDirectory
+        docView.exportHTML { [weak self] result in
+            guard let self, self.docView.fileURL == file, window.attachedSheet == nil else { return }
+            do {
+                let sheet = ImageExportSheet(html: try result.get(), name: name, directory: directory)
+                window.contentViewController?.presentAsSheet(sheet)
+            } catch {
+                self.showError(error)
+            }
+        }
+    }
+
     @objc func exportHTML(_ sender: Any?) {
         chooseExportLocation("html") { [weak self] url in
             self?.docView.exportHTML(destination: url) { result in
@@ -350,16 +370,24 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         self?.showExportPanel(extension: ext, done)
     }
 
+    private var exportName: String {
+        let base = isDraft ? DraftStore.suggestedName(for: docView.text) : (docView.fileURL?.lastPathComponent ?? "未命名")
+        return (base as NSString).deletingPathExtension
+    }
+
+    private var exportDirectory: URL? {
+        isDraft
+            ? (saveDirectory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+            : docView.fileURL?.deletingLastPathComponent()
+    }
+
     private func showExportPanel(extension ext: String, _ done: @escaping (URL) -> Void) {
         guard let window else { return }
         let panel = NSSavePanel()
-        let base = isDraft ? DraftStore.suggestedName(for: docView.text) : (docView.fileURL?.lastPathComponent ?? "未命名")
-        panel.nameFieldStringValue = (base as NSString).deletingPathExtension + "." + ext
+        panel.nameFieldStringValue = exportName + "." + ext
         panel.allowedContentTypes = [.init(filenameExtension: ext)!]
         panel.canCreateDirectories = true
-        panel.directoryURL = isDraft
-            ? (saveDirectory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
-            : docView.fileURL?.deletingLastPathComponent()
+        panel.directoryURL = exportDirectory
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             done(url)
@@ -443,6 +471,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return isDraft || docView.isDirty
         case #selector(revealInFinder(_:)): return !isDraft
         case #selector(printDocument(_:)), #selector(exportHTML(_:)), #selector(exportPDF(_:)): return docView.fileURL != nil
+        case #selector(exportImage(_:)): return canExportImage
         case #selector(compareWithDisk(_:)): return !isDraft && docView.fileURL != nil
         case #selector(findInFolder(_:)): return !isDraft
         case #selector(editorFontBigger(_:)):

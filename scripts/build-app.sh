@@ -32,6 +32,7 @@ cp build.nosync/IconAssets/Assets.car "$APP/Contents/Resources/Assets.car"
 cp build.nosync/IconAssets/Silk.icns "$APP/Contents/Resources/Silk.icns"
 /usr/libexec/PlistBuddy -c "Merge build.nosync/IconAssets-Info.plist" "$APP/Contents/Info.plist"
 cp -R Resources/Preview "$APP/Contents/Resources/Preview"
+rsync -a --include='*.json' --include='*.png' --exclude='*' Templates/ "$APP/Contents/Resources/Templates/"
 # Sparkle 自动更新。ditto 保留框架里的软链接；框架自带签名，下面签 App 时不加 --deep，不动它。
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"

@@ -1,0 +1,112 @@
+import AppKit
+import ImageIO
+import Testing
+@testable import Silk
+
+@MainActor
+@Suite(.serialized) struct ImageExportTests {
+    private func template(_ id: String) throws -> ImageTemplate {
+        let dir = TempDir()
+        let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
+        let result = library.load()
+        #expect(result.issues.isEmpty)
+        return try #require(result.templates.first { $0.id == id })
+    }
+
+    private func document(_ body: String) -> String {
+        HTMLExport.document(.init(html: body, title: "", math: false), fallbackTitle: "未命名")
+    }
+
+    @Test func shortDocumentFitsContentAndBothFormatsRoundTrip() async throws {
+        let html = document("<div class='blk'><p>短文 <mark>Silk</mark></p></div>")
+        let image = try await ImageExport.render(html: html, template: template("mist"))
+        #expect(image.width == 1440)
+        #expect((300...500).contains(image.height))
+        for format in ImageExport.Format.allCases {
+            let data = try await ImageExport.encode(image, format: format)
+            let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+            #expect(CGImageSourceGetType(source) as String? == format.contentType.identifier)
+            let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            #expect(decoded.width == image.width)
+            #expect(decoded.height == image.height)
+        }
+    }
+
+    @Test func capturesBothEndsAcrossWebKitPages() async throws {
+        let html = document("""
+        <div style="height:40px;background:#ff0000"></div>
+        <div style="height:18000px"></div>
+        <div style="height:40px;background:#0000ff"></div>
+        """)
+        let image = try await ImageExport.render(html: html, template: template("plain"))
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        #expect(image.width == 720)
+        #expect(image.height == 18080 + 100)
+        let top = try #require(bitmap.colorAt(x: image.width / 2, y: 70))
+        let bottom = try #require(bitmap.colorAt(x: image.width / 2, y: image.height - 70))
+        #expect(top.redComponent > 0.9 && top.blueComponent < 0.1)
+        #expect(bottom.blueComponent > 0.9 && bottom.redComponent < 0.1)
+    }
+
+    @Test func corporateReportKeepsStickerOutsideContent() async throws {
+        let html = document("<div class='blk'><p>汇报</p></div>")
+        let report = try await ImageExport.render(html: html, template: template("report"))
+        let corporate = try await ImageExport.render(html: html, template: template("xingtujing"))
+        #expect(corporate.height > report.height + 140)
+        let pixels = NSBitmapImageRep(cgImage: corporate)
+        // 文字行高有小数，整张图向上取整后，页尾分隔线可能相差一两个像素。
+        #expect(corporate.colorSpace?.name == CGColorSpace.sRGB)
+        let footer = (46...56).compactMap { pixels.colorAt(x: 150, y: corporate.height - $0) }
+        #expect(footer.contains { $0.redComponent < 0.01 && abs($0.greenComponent - 84.0 / 255) < 0.01 && $0.blueComponent > 0.99 })
+    }
+
+    @Test func bandKeepsHeaderStickerAboveContent() async throws {
+        let dir = TempDir()
+        dir.write("band.json", ##"{"id":"band","name":"色带","layout":"report","decoration":"band","headerSticker":"top.png","colors":{"accent":"#0054FF"}}"##)
+        try FileManager.default.copyItem(at: ImageTemplateLibrary.standard.bundled.appending(path: "xiaoxin.png"),
+                                         to: dir.url.appending(path: "top.png"))
+        let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
+        let band = try #require(library.load().templates.first { $0.id == "band" })
+        let html = document("<div class='blk'><p>通知</p></div>")
+        let plain = try await ImageExport.render(html: html, template: template("plain"))
+        let image = try await ImageExport.render(html: html, template: band)
+        #expect(image.height > plain.height + 240)
+        // 色带是不透明的企业色，不能因为 PDF 透明度处理变成黑色或白色。
+        let pixels = NSBitmapImageRep(cgImage: image)
+        let top = try #require(pixels.colorAt(x: 20, y: 20))
+        #expect(top.redComponent < 0.05 && abs(top.greenComponent - 84.0 / 255) < 0.03 && top.blueComponent > 0.97)
+        let below = try #require(pixels.colorAt(x: 20, y: 260))
+        #expect(below.redComponent > 0.99 && below.greenComponent > 0.99 && below.blueComponent > 0.99)
+    }
+
+    @Test func longDocumentsStayWithinBitmapBudget() throws {
+        #expect(try ImageExport.scale(forHeight: 16384) == 2)
+        #expect(try ImageExport.scale(forHeight: 16385) == 1)
+        #expect(try ImageExport.scale(forHeight: 32768) == 1)
+        #expect(throws: ImageExport.Failure.tooTall) { try ImageExport.scale(forHeight: 32769) }
+    }
+
+    @Test func sheetReloadsAddedAndRemovedTemplates() throws {
+        _ = NSApplication.shared
+        let dir = TempDir()
+        let library = ImageTemplateLibrary(bundled: ImageTemplateLibrary.standard.bundled, directory: dir.url)
+        let sheet = ImageExportSheet(html: document("<p>内容</p>"), name: "文档", directory: nil, library: library)
+        defer { sheet.viewWillDisappear() }
+        let buttons = sheet.view.subviews.compactMap { $0 as? NSStackView }
+            .flatMap(\.arrangedSubviews).compactMap { $0 as? NSPopUpButton }
+        let styles = try #require(buttons.first { $0.itemTitles.contains("专业汇报") })
+        let manage = try #require(buttons.first { $0.pullsDown }?.menu)
+        let index = try #require(manage.items.firstIndex { $0.title == "重新载入模板" })
+        #expect(styles.title == "雾蓝")
+        styles.selectItem(withTitle: "专业汇报")
+        let personal = dir.write("custom.json", #"{"id":"custom","name":"我的汇报","order":1}"#)
+        manage.performActionForItem(at: index)
+        #expect(styles.title == "专业汇报")
+        #expect(styles.itemTitles.first == "我的汇报")
+        styles.selectItem(withTitle: "我的汇报")
+        try FileManager.default.removeItem(at: personal)
+        manage.performActionForItem(at: index)
+        #expect(!styles.itemTitles.contains("我的汇报"))
+        #expect(styles.title == "雾蓝")
+    }
+}

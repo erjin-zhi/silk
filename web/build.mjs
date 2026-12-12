@@ -31,6 +31,16 @@ await build({
 copy(bundled, join(out, 'preview.js'));
 copy(join(here, 'src', 'index.html'), join(out, 'index.html'));
 copy(join(here, 'src', 'style.css'), join(out, 'style.css'));
+// 图片在独立的离屏页渲染，装饰图随样式内联，不需要访问外部文件。
+const imageCSS = join(modules, '.cache', 'image.css');
+await build({
+  entryPoints: [join(here, 'src', 'image.css')],
+  outfile: imageCSS,
+  bundle: true,
+  loader: { '.svg': 'dataurl' },
+  target: 'safari26',
+});
+copy(imageCSS, join(out, 'image.css'));
 copy(join(modules, 'mermaid', 'dist', 'mermaid.min.js'), join(out, 'mermaid.min.js'));
 copy(join(modules, 'katex', 'dist', 'katex.min.css'), join(out, 'katex', 'katex.min.css'));
 // WebKit 只用得到 woff2，其他字体格式不带。

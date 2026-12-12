@@ -195,6 +195,26 @@ enum DebugHooks {
             // 导出到指定位置，不弹存储面板：{"action": "export", "format": "pdf", "path": "/tmp/a.pdf"}
             guard let controller, let path = info["path"] else { return }
             let url = URL(fileURLWithPath: path)
+            if let format = ImageExport.Format(rawValue: info["format"] ?? "") {
+                let id = info["template"] ?? "mist"
+                guard let template = ImageTemplateLibrary.standard.load().templates.first(where: { $0.id == id })
+                else { return log("未找到图片模板 \(id)") }
+                controller.docView.exportHTML { result in
+                    Task {
+                        do {
+                            let image = try await ImageExport.render(html: result.get(), template: template)
+                            let data = try await ImageExport.encode(image, format: format)
+                            try data.write(to: url, options: .atomic)
+                            log("导出图片 \(image.width) × \(image.height)")
+                        } catch {
+                            log("导出图片失败：\(error)")
+                        }
+                    }
+                }
+                return
+            }
+            let choose = controller.chooseExportLocation
+            defer { controller.chooseExportLocation = choose }
             controller.chooseExportLocation = { _, done in done(url) }
             if info["format"] == "pdf" { controller.exportPDF(nil) } else { controller.exportHTML(nil) }
         case "compare":

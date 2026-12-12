@@ -19,6 +19,7 @@
 - **文件夹浏览**：侧栏展示 Markdown 文件及修改时间，快速打开支持按文件路径模糊查找。
 - **最近打开**：点工具栏右上角的时钟，或选「文件 → 最近打开」，可以重新打开最近的 5 个文件夹和 10 个文件。名称下方显示所在路径，方便区分同名项目。记录在退出后保留，点「清空记录」可清除历史，已打开的窗口不受影响。
 - **文件夹全文搜索**：`⇧⌘F` 在整个文件夹的 Markdown 里搜索文字（不分大小写），列出每处命中所在的行；打开结果会滚到那一行并闪烁提示，对照和源码模式下同时选中命中的文字，之后在源码里按 `⌘G` 可以继续查找。
+- **导出图片**：在「文件 → 导出 → 图片…」里预览整篇长图，可选雾蓝、专业汇报、星途径、暖笺、素白，保存为 PNG、JPEG 或直接拷贝。通过「模板库」可复制模板、打开个人文件夹、重新载入。详见[模板预览和配置](Templates/README.md)。
 - **导出 PDF / HTML**：「文件 → 导出」把渲染好的文档存成分页 PDF，或单个独立的 HTML 文件（样式、公式字体、本地图片都嵌在文件里）。导出和打印一律使用浅色主题，折叠内容展开，图表全部画好。
 - **与磁盘原文比较**：「文件 → 与磁盘版本比较…」按行列出编辑器内容与磁盘文件的差异；外部修改引起冲突时，提示条上也有「比较…」。看完可以直接选择存储自己的修改或载入磁盘版本。
 - **Quick Look**：在 Finder 里选中 Markdown 文件按空格，用和阅读模式相同的渲染预览。
@@ -41,6 +42,10 @@
 
 正文中单次回车会显示为换行，空一行才分段。任务列表目前用于展示，勾选状态需在源码中修改。可以打开 [示例文档](fixtures/showcase.md) 查看渲染效果。
 
+### 图片尺寸与格式
+
+图片按固定宽度排版，保留整篇内容，不受窗口宽度、阅读位置和预览缩放影响。普通文档导出宽 1440 像素，排版高度超过 16384 像素的长文自动调整到宽 720 像素。单图高度上限为 32768 像素，超限会提示改用分页 PDF。文字和表格建议用 PNG，包含大量照片时可选 JPEG。拷贝图片始终使用 PNG。
+
 ### 草稿与保存
 
 首次直接启动、没有可恢复的窗口时，会打开一份空白草稿；`⌘N` 可以再建一份。草稿在停止输入约 1 秒后自动保存到 `~/Library/Application Support/Silk/Drafts/`，按 `⌘S` 再选择正式文件位置，并根据内容建议文件名。从文件夹窗口新建的草稿，存储面板默认指向该文件夹。
@@ -62,6 +67,7 @@
 | 源码查找 / 查找并替换 | `⌘F` / `⌥⌘F` |
 | 在文件夹中搜索 | `⇧⌘F` |
 | 导出 PDF | `⇧⌘E` |
+| 导出图片 | `⌥⌘E` |
 | 在 Finder 中显示 | `⌥⌘R` |
 | 打印 | `⌘P` |
 | 整体放大 / 缩小 / 实际大小（编辑区和预览一起） | `⇧⌘=` / `⇧⌘-` / `⇧⌘0` |
@@ -134,7 +140,7 @@ swift test --scratch-path .build.nosync
 npm --prefix web test
 ```
 
-原生测试覆盖编码、保存与冲突、软链接、文件树、双链、草稿与启动恢复、文件夹搜索、差异对照、HTML 导出，以及编辑器排版和外观。预览测试覆盖增量解析与整篇解析的一致性、标题锚点和换行行为。首次运行前端测试前，先执行 `npm --prefix web ci`。
+原生测试覆盖编码、保存与冲突、软链接、文件树、双链、草稿与启动恢复、文件夹搜索、差异对照、HTML 和图片导出、模板加载，以及编辑器排版和外观。预览测试覆盖增量解析与整篇解析的一致性、标题锚点和换行行为。首次运行前端测试前，先执行 `npm --prefix web ci`。
 
 ### 调试
 
@@ -149,9 +155,10 @@ SILK_DEBUG=1 SILK_PROFILE=dev build.nosync/Silk.app/Contents/MacOS/Silk
 ```bash
 swift scripts/debug.swift action=dump path=/tmp/silk-state.txt
 swift scripts/debug.swift action=snapshot path=/tmp/silk-window.png
+swift scripts/debug.swift action=export format=png template=report path=/tmp/silk-report.png
 ```
 
-调试接口还支持 `action=search query=…`（可加 `pick=N` 直接打开第 N 处结果）、`action=export format=pdf|html path=…`、`action=compare`、`action=about`、`action=checkForUpdates`（可加 `background=1 autoDownload=1` 在后台下载、退出时安装），以及用 `action=windowSnapshot which=sheet|panel|about|front path=…` 截取表单、浮动面板、关于窗口或 Sparkle 的更新窗口等最前面的其他窗口。
+调试接口还支持 `action=search query=…`（可加 `pick=N` 直接打开第 N 处结果）、`action=export format=pdf|html|png|jpeg path=…`（图片可加 `template=模板ID`，默认 `mist`）、`action=compare`、`action=about`、`action=checkForUpdates`（可加 `background=1 autoDownload=1` 在后台下载、退出时安装），以及用 `action=windowSnapshot which=sheet|panel|about|front path=…` 截取表单、浮动面板、关于窗口或 Sparkle 的更新窗口等最前面的其他窗口。
 
 Quick Look 扩展随应用一起打包在 `Contents/PlugIns/`。在构建目录里调试时，需要先登记扩展；若同时装了其他提供 Markdown 预览的 App（如 MarkEdit），系统可能优先用它们的扩展，可在「系统设置 → 通用 → 登录项与扩展 → Quick Look」里调整：
 
@@ -174,7 +181,7 @@ qlmanage -p fixtures/showcase.md
 | Markdown 预览 | 常驻 WKWebView、markdown-it，按块增量更新 DOM |
 | 公式与图表 | 内置 KaTeX；Mermaid 脚本按需加载 |
 | 文件监听 | FSEvents |
-| 导出与打印 | 预览页交出整篇 HTML，原生端内联样式、字体和图片；PDF 由不显示的 WKWebView 按纸张分页 |
+| 导出与打印 | 预览页交出整篇 HTML，原生端内联样式、字体和图片；PDF 由离屏 WKWebView 按纸张分页，图片使用独立模板排版并将整篇绘制到一张位图 |
 | Quick Look | 沙盒 App 扩展（`Sources/SilkQuickLook/`），加载同一套预览页 |
 | 自动更新 | Sparkle 2，EdDSA 签名的 appcast，托管在 GitHub Release |
 | 应用图标 | Icon Composer 分层图标，见 [品牌资源说明](Resources/Brand/README.md) |

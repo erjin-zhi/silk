@@ -64,6 +64,7 @@ enum MainMenu {
         menu.addItem(.separator())
         let export = NSMenu(title: "导出")
         export.addItem(item("PDF…", #selector(WorkspaceWindowController.exportPDF(_:)), "e", [.command, .shift]))
+        export.addItem(item("图片…", #selector(WorkspaceWindowController.exportImage(_:)), "e", [.command, .option]))
         export.addItem(item("HTML…", #selector(WorkspaceWindowController.exportHTML(_:))))
         let exportItem = NSMenuItem(title: "导出", action: nil, keyEquivalent: "")
         exportItem.submenu = export

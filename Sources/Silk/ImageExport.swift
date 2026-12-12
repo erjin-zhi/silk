@@ -1,0 +1,143 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+import WebKit
+
+/// 用独立的网页排版整篇文章。预览、拷贝和存储使用同一张位图。
+enum ImageExport {
+    enum Format: String, CaseIterable, Sendable {
+        case png, jpeg
+
+        var title: String { rawValue.uppercased() }
+        var fileExtension: String { contentType.preferredFilenameExtension! }
+        var contentType: UTType { self == .png ? .png : .jpeg }
+    }
+
+    enum Failure: LocalizedError {
+        case tooTall, rendering, encoding
+
+        var errorDescription: String? {
+            switch self {
+            case .tooTall: "文档过长，无法生成单张图片。请分段导出，或改用 PDF。"
+            case .rendering: "无法生成图片，请重新导出。"
+            case .encoding: "无法写入图片数据。"
+            }
+        }
+    }
+
+    static let width = 720
+
+    /// 限制位图的最大边和内存占用。普通文档以 2 倍清晰度输出，长文保留完整内容。
+    static func scale(forHeight height: Int) throws -> Int {
+        guard height > 0 else { throw Failure.rendering }
+        guard height <= 32768 else { throw Failure.tooTall }
+        return height <= 16384 ? 2 : 1
+    }
+
+    @MainActor
+    static func render(html: String, template: ImageTemplate) async throws -> CGImage {
+        try Task.checkCancellation()
+        guard let resources = Resources.previewDirectory else { throw Failure.rendering }
+        let css = try String(contentsOf: resources.appending(path: "image.css"), encoding: .utf8)
+        func asset(_ name: String?) throws -> String {
+            try name.map { try ImageTemplateLibrary.assetData($0, in: template.directory).base64EncodedString() } ?? ""
+        }
+        let sticker = try asset(template.sticker)
+        let headerSticker = try asset(template.headerSticker)
+        let renderer = PrintRenderer()
+        let web = renderer.webView
+        web.setFrameSize(NSSize(width: width, height: 900))
+        try await renderer.load(html)
+        try Task.checkCancellation()
+        let value = try await web.callAsyncJavaScript(layout, arguments: [
+            "css": css, "variables": template.variables, "sticker": sticker, "headerSticker": headerSticker,
+            "layout": template.layout, "art": template.decoration, "font": template.font,
+        ], contentWorld: .defaultClient)
+        guard let height = value as? Int else { throw Failure.rendering }
+        let scale = try scale(forHeight: height)
+        try Task.checkCancellation()
+
+        // 用网页坐标绘制整篇，避开打印机的纸张分页和显示器的缩放比例。
+        let config = WKPDFConfiguration()
+        config.rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let data = try await web.pdf(configuration: config)
+        return try await rasterize(data, height: height, scale: scale)
+    }
+
+    /// 先让代码、表格自然换行，仍超宽的表格和公式等比缩小。量 body 而非视口，短文不会多出一屏空白。
+    private static let layout = """
+    const sheet = document.createElement('style');
+    sheet.textContent = css;
+    document.head.append(sheet);
+    const root = document.documentElement;
+    Object.assign(root.dataset, {layout, art, font});
+    for (const [key, value] of Object.entries(variables)) root.style.setProperty(key, value);
+    const main = document.querySelector('main.markdown-body');
+    async function place(data, tag, className, insert) {
+      if (!data) return;
+      const box = document.createElement(tag);
+      box.className = className;
+      const image = new Image();
+      image.alt = '';
+      image.src = 'data:image/png;base64,' + data;
+      await image.decode();
+      box.append(image);
+      insert(box);
+    }
+    await place(headerSticker, 'header', 'image-header', box => main.prepend(box));
+    await place(sticker, 'footer', 'image-footer', box => main.append(box));
+    await document.fonts.ready;
+    for (const node of document.querySelectorAll('table, .katex-display')) {
+      const parent = node.parentElement;
+      const style = getComputedStyle(parent);
+      const available = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const width = Math.max(node.offsetWidth, node.scrollWidth);
+      if (available > 0 && width > available) node.style.zoom = available / width;
+    }
+    return Math.ceil(document.body.getBoundingClientRect().bottom);
+    """
+
+    @concurrent
+    private static func rasterize(_ data: Data, height: Int, scale: Int) async throws -> CGImage {
+        try Task.checkCancellation()
+        guard let provider = CGDataProvider(data: data as CFData),
+              let document = CGPDFDocument(provider), document.numberOfPages > 0,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width * scale, height: height * scale,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw Failure.rendering }
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // WebKit 每 14400pt 拆一页，按各页实际高度从上到下拼回，不能只画第一页。
+        var y = CGFloat(height)
+        for index in 1...document.numberOfPages {
+            try Task.checkCancellation()
+            guard let page = document.page(at: index) else { throw Failure.rendering }
+            let box = page.getBoxRect(.mediaBox)
+            guard box.width == CGFloat(width), box.height <= y else { throw Failure.rendering }
+            y -= box.height
+            context.saveGState()
+            context.translateBy(x: -box.minX, y: y - box.minY)
+            context.clip(to: box)
+            context.drawPDFPage(page)
+            context.restoreGState()
+        }
+        guard y == 0 else { throw Failure.rendering }
+        guard let image = context.makeImage() else { throw Failure.rendering }
+        return image
+    }
+
+    @concurrent
+    static func encode(_ image: CGImage, format: Format) async throws -> Data {
+        try Task.checkCancellation()
+        let data = NSMutableData()
+        guard let output = CGImageDestinationCreateWithData(data, format.contentType.identifier as CFString, 1, nil)
+        else { throw Failure.encoding }
+        let options = format == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.94] as CFDictionary : nil
+        CGImageDestinationAddImage(output, image, options)
+        guard CGImageDestinationFinalize(output) else { throw Failure.encoding }
+        return data as Data
+    }
+}

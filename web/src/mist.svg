@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 370 118" fill="none">
+  <defs>
+    <linearGradient id="silk">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".72" stop-color="#dbe8ef"/>
+      <stop offset="1" stop-color="#aac7d9"/>
+    </linearGradient>
+    <linearGradient id="fold" x2="0" y2="1">
+      <stop stop-color="#b6cddd"/>
+      <stop offset=".9" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#silk)" d="M0 0H370V118C298 -45 115 111 0 0"/>
+  <path fill="url(#silk)" d="M51 0H370V67C255 103 212 4 51 0"/>
+  <path fill="url(#fold)" opacity=".8" d="M130 0C221 99 338 3 370 107V0Z"/>
+  <path fill="#fff" opacity=".78" d="M99 0C205 84 300 -19 370 96V109C268 5 220 97 99 0"/>
+  <g stroke="url(#silk)" stroke-width=".85">
+    <path d="M0 0C130 123 270 -53 370 118"/>
+    <path d="M0 0C133 130 277 -55 370 111"/>
+    <path d="M0 0C136 137 285 -57 370 104"/>
+    <path d="M0 0C139 144 293 -59 370 97"/>
+    <path d="M0 0C142 151 301 -61 370 90"/>
+    <path d="M0 0C145 158 309 -63 370 83"/>
+    <path d="M0 0C148 165 317 -65 370 76"/>
+    <path d="M0 0C151 172 325 -67 370 69"/>
+  </g>
+</svg>
