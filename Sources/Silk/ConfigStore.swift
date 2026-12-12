@@ -88,6 +88,10 @@ enum ConfigIncludes {
                     result.issues.append(include.location.issue("config-file 中的路径无效"))
                     continue
                 }
+                guard !name.contains("*"), !name.contains("?") else {
+                    result.issues.append(include.location.issue("config-file 只接受具体文件路径，不支持通配符"))
+                    continue
+                }
                 let target = name.hasPrefix("~/") ? home.appending(path: String(name.dropFirst(2)))
                     : URL(filePath: name, relativeTo: file.deletingLastPathComponent()).absoluteURL
                 visit(target.standardizedFileURL, from: include.location, optional: optional, parents: parents.union([real.path]))
@@ -128,6 +132,7 @@ final class ConfigStore: NSObject {
     private let bundle: Bundle
     private(set) var config = SilkConfig()
     private(set) var issues: [ConfigIssue] = []
+    private(set) var loadFailed = false
     private var hasLoaded = false
     private var issuesWindow: ConfigIssuesWindow?
     private var monitoring = false
@@ -181,6 +186,7 @@ final class ConfigStore: NSObject {
                                                 read: readUserFile)
         if monitoring { watch(files) }
         var problems = builtins.issues + user.issues
+        loadFailed = user.fatal
         if !user.fatal || !hasLoaded {
             config = SilkConfig.load(builtins: builtins, user: user.fatal ? ParsedConfig() : user, issues: &problems)
             hasLoaded = true

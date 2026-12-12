@@ -228,3 +228,62 @@ extension ConfigStoreTests {
         #expect(store.config.templates.last?.sticker?.path == target.path)
     }
 }
+
+extension ConfigStoreTests {
+    @Test func 任意段拆分与主文件效果一致且不展开目录或通配符() throws {
+        let dir = TempDir()
+        let store = ConfigStore(root: dir.url)
+        let templates = """
+        [[image-template]]
+        name = "部门周报"
+        layout = "report"
+        accent-color = "#15675C"
+        sticker = "logo.png"
+        [[image-template]]
+        name = "新途径·汇报"
+        accent-color = "#15675C"
+        """
+        let ai = """
+        [ai]
+        default-provider = "演示"
+        [[ai.action]]
+        name = "提炼结论"
+        prompt = "只列结论。"
+        [[ai.style]]
+        name = "周报"
+        prompt = "按项目分段。"
+        """
+        let secrets = """
+        [[ai.provider]]
+        name = "演示"
+        protocol = "openai"
+        base-url = "https://example.org/v1"
+        model = "demo"
+        api-key = "env:SILK_TEST_KEY"
+        """
+        try FileManager.default.copyItem(at: ConfigStore.resource("xiaoxin-guide.png"),
+                                         to: dir.url.appending(path: "logo.png"))
+        dir.write("config.toml", ["mode = 'split'", templates, ai, secrets].joined(separator: "\n"))
+        store.reload()
+        #expect(store.issues.isEmpty)
+        let inline = store.config
+        dir.write("config.toml", "config-file = ['?templates.toml', '?ai.toml', 'secrets.toml']\nmode = 'split'")
+        dir.write("templates.toml", templates)
+        dir.write("ai.toml", ai)
+        dir.write("secrets.toml", secrets)
+        store.reload()
+        #expect(store.issues.isEmpty)
+        #expect(store.config == inline)
+        #expect(store.config.templates.last?.name == "部门周报")
+        #expect(store.config.ai.actions.last?.name == "提炼结论")
+        #expect(store.config.ai.styles.last?.name == "周报")
+        #expect(store.config.ai.providers.first?.name == "演示")
+
+        dir.write("templates/sub.toml", "mode = 'source'")
+        dir.write("config.toml", "config-file = ['templates/', 'templates/*.toml']")
+        store.reload()
+        #expect(store.config.mode == "last")
+        #expect(store.issues.count == 2)
+        #expect(store.issues.contains { $0.message.contains("通配符") })
+    }
+}

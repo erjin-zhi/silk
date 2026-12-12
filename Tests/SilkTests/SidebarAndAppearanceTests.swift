@@ -63,7 +63,9 @@ import WebKit
         let folder = try #require(app.windows.first { !$0.isDraft })
         let sidebar = try #require(folder.contentViewController?.children.first as? SidebarViewController)
         func button(_ v: NSView) -> NSButton? { if let b = v as? NSButton, b.title == "新建" { return b }; for s in v.subviews { if let f = button(s) { return f } }; return nil }
-        try #require(button(sidebar.view)).performClick(nil)
+        let newButton = try #require(button(sidebar.view))
+        #expect(newButton.isEnabled)
+        #expect(newButton.sendAction(newButton.action, to: newButton.target))
 
         let draft = try #require(app.windows.first { $0.isDraft })
         #expect(draft.saveDirectory?.standardizedFileURL.path == notes.standardizedFileURL.path)

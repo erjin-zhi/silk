@@ -54,7 +54,7 @@ final class DiffSheet: NSViewController {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textStorage?.setAttributedString(render())
+        textView.textStorage?.setAttributedString(Self.render(lines, empty: disk == nil ? "（空文档）" : "没有差异"))
         textView.setAccessibilityLabel("差异")
 
         let scroll = NSScrollView()
@@ -102,7 +102,7 @@ final class DiffSheet: NSViewController {
     }
 
     /// 差异渲染成带底色的等宽文字：左边是磁盘、编辑器里的行号，没变的行只留上下文。
-    private func render() -> NSAttributedString {
+    static func render(_ lines: [LineDiff.Line], empty: String = "没有差异") -> NSAttributedString {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let out = NSMutableAttributedString()
         let hunks = LineDiff.hunks(lines)
@@ -110,7 +110,7 @@ final class DiffSheet: NSViewController {
             let style = NSMutableParagraphStyle()
             style.alignment = .center
             style.paragraphSpacingBefore = 40
-            out.append(NSAttributedString(string: disk == nil ? "（空文档）" : "没有差异", attributes: [
+            out.append(NSAttributedString(string: empty, attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style,
             ]))
             return out

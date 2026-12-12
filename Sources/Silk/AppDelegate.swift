@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         default: NSApp.appearance = nil
         }
         recentItems.apply(config.recent)
+        MainMenu.refreshAI()
         NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "配置问题…")?.isHidden = ConfigStore.shared.issues.isEmpty
     }
 

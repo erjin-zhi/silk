@@ -402,6 +402,26 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         NSAlert(error: error).beginSheetModal(for: window)
     }
 
+    // MARK: - AI 整理与改写
+
+    @objc func aiRewrite(_ sender: Any?) {
+        presentRewrite()
+    }
+
+    @objc func aiQuickRewrite(_ sender: NSMenuItem) {
+        guard let direction = sender.representedObject as? String,
+              ConfigStore.shared.config.ai.actions.contains(where: { $0.name == direction }) else { return }
+        presentRewrite(direction: direction, automatic: true)
+    }
+
+    func presentRewrite(direction: String? = nil, style: String? = nil, automatic: Bool = false) {
+        guard let window, window.attachedSheet == nil, let presenter = window.contentViewController,
+              let target = docView.beginRewrite() else { return }
+        let sheet = AIRewriteSheet(document: docView, target: target, direction: direction,
+                                   style: style, automatic: automatic)
+        presenter.presentAsSheet(sheet)
+    }
+
     // MARK: - 与磁盘版本比较
 
     @objc func compareWithDisk(_ sender: Any?) {
@@ -475,6 +495,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         case #selector(revealInFinder(_:)): return !isDraft
         case #selector(printDocument(_:)), #selector(exportHTML(_:)), #selector(exportPDF(_:)): return docView.fileURL != nil
         case #selector(exportImage(_:)): return canExportImage
+        case #selector(aiRewrite(_:)), #selector(aiQuickRewrite(_:)):
+            return window?.attachedSheet == nil && docView.canRewrite
         case #selector(compareWithDisk(_:)): return !isDraft && docView.fileURL != nil
         case #selector(findInFolder(_:)): return !isDraft
         case #selector(editorFontBigger(_:)):

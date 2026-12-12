@@ -284,14 +284,17 @@ final class MarkdownTextView: NSTextView {
         apply(edit, actionName: name)
     }
 
-    func apply(_ edit: MarkdownEdit, actionName: String) {
-        guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
+    @discardableResult
+    func apply(_ edit: MarkdownEdit, actionName: String) -> Bool {
+        guard let textStorage else { return false }
         breakUndoCoalescing()
-        textStorage?.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.replacement, attributes: baseAttributes()))
+        guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return false }
+        textStorage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.replacement, attributes: baseAttributes()))
         didChangeText()
         undoManager?.setActionName(actionName)
         setSelectedRange(edit.selection)
         scrollRangeToVisible(edit.selection)
+        return true
     }
 
     @objc func formatHeading(_ sender: NSMenuItem) {
@@ -345,7 +348,8 @@ final class MarkdownTextView: NSTextView {
         let item = NSMenuItem(title: format.title, action: nil, keyEquivalent: "")
         item.submenu = format
         menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
+        menu.insertItem(MainMenu.aiContextItem(), at: 1)
+        menu.insertItem(.separator(), at: 2)
         return menu
     }
 }

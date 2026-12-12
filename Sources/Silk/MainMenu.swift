@@ -8,6 +8,10 @@ enum MainMenu {
         main.addItem(submenu(fileMenu(recentMenu: recentMenu)))
         main.addItem(submenu(editMenu()))
         main.addItem(submenu(formatMenu()))
+        let ai = NSMenu(title: "AI")
+        ai.delegate = aiDelegate
+        aiDelegate.menuNeedsUpdate(ai)
+        main.addItem(submenu(ai))
         main.addItem(submenu(viewMenu()))
         main.addItem(submenu(windowMenu()))
         return main
@@ -106,6 +110,46 @@ enum MainMenu {
         findItem.submenu = find
         menu.addItem(findItem)
         return menu
+    }
+
+    private final class AIMenuDelegate: NSObject, NSMenuDelegate {
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            MainMenu.populateAI(menu, config: ConfigStore.shared.config.ai)
+        }
+    }
+
+    private static let aiDelegate = AIMenuDelegate()
+
+    /// 保存配置后立即更新快捷键，用户无需先展开菜单。
+    static func refreshAI() {
+        if let menu = NSApp.mainMenu?.item(withTitle: "AI")?.submenu {
+            aiDelegate.menuNeedsUpdate(menu)
+        }
+    }
+
+    static func aiContextItem(config: AIConfig = ConfigStore.shared.config.ai) -> NSMenuItem {
+        let menu = NSMenu(title: "AI 改写")
+        populateAI(menu, config: config, contextual: true)
+        return submenu(menu)
+    }
+
+    static func populateAI(_ menu: NSMenu, config: AIConfig, contextual: Bool = false) {
+        menu.removeAllItems()
+        for action in config.actions {
+            let direction = item(action.name, #selector(WorkspaceWindowController.aiQuickRewrite(_:)),
+                                 id: "ai-action:\(action.name)")
+            direction.representedObject = action.name
+            direction.toolTip = action.hint.isEmpty ? nil : action.hint
+            config.bindings[action.name]?.apply(to: direction)
+            menu.addItem(direction)
+        }
+        if !config.actions.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(item("整理与改写…", #selector(WorkspaceWindowController.aiRewrite(_:)),
+                          "a", [.control, .command], id: "ai-rewrite"))
+        if !contextual {
+            menu.addItem(.separator())
+            menu.addItem(item("打开配置文件", #selector(AppDelegate.openConfig(_:)), ",", id: "open-config"))
+        }
     }
 
     private static func viewMenu() -> NSMenu {

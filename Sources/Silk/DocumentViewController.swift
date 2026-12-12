@@ -181,9 +181,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
             completion?(true)
             return
         }
-        // 差异对照还开着（比如在 Finder 里又双击了同一文件夹里的文件）：不换文档。
-        // 换了的话，表单上的「存储我的修改」「载入磁盘版本」会落到另一份文件上。
-        if comparing != nil {
+        // 对照或 AI 表单还开着（比如在 Finder 里又双击了同一文件夹里的文件）：不换文档。
+        if isComparing || isRewriting {
             NSSound.beep()
             view.window?.makeKeyAndOrderFront(nil)
             completion?(false)
@@ -568,6 +567,76 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     /// 横幅上点了「比较」。
     var onCompare: (() -> Void)?
+
+    // MARK: - AI 改写
+
+    struct RewriteTarget {
+        let original: String
+        let selection: Bool
+        fileprivate let session: DocumentSession
+        fileprivate let range: NSRange
+        fileprivate let id = UUID()
+    }
+
+    private var rewriting: RewriteTarget?
+    var isRewriting: Bool { rewriting != nil }
+
+    var canRewrite: Bool {
+        guard session != nil, editor.textView.isEditable, !isRewriting, !isComparing,
+              !leavePromptOpen, view.window?.attachedSheet == nil else { return false }
+        return !AIPrompt(original: editor.string, selection: false).body.allSatisfy(\.isWhitespace)
+    }
+
+    func beginRewrite() -> RewriteTarget? {
+        guard canRewrite else { return nil }
+        return captureRewrite(selection: mode != .read && editor.textView.selectedRange().length > 0)
+    }
+
+    /// 切换范围时重新取原文，同时让上一次范围的生成结果失效。
+    func rewriteTarget(selection: Bool) -> RewriteTarget? {
+        guard let rewriting, rewriting.session === session else { return nil }
+        return captureRewrite(selection: selection)
+    }
+
+    private func captureRewrite(selection: Bool) -> RewriteTarget? {
+        guard let session, editor.textView.isEditable, !selection || mode != .read else { return nil }
+        let text = editor.string
+        let range = selection ? editor.textView.selectedRange() : NSRange(location: 0, length: text.utf16.count)
+        guard range.length > 0, let span = Range(range, in: text) else { return nil }
+        let target = RewriteTarget(original: String(text[span]), selection: selection, session: session, range: range)
+        rewriting = target
+        return target
+    }
+
+    func endRewrite() {
+        rewriting = nil
+    }
+
+    func isCurrent(_ target: RewriteTarget) -> Bool {
+        let text = editor.string
+        let range = target.range
+        guard editor.textView.isEditable,
+              rewriting?.id == target.id, let session, session === target.session,
+              target.selection || range.length == text.utf16.count,
+              let span = Range(range, in: text), text[span].utf8.elementsEqual(target.original.utf8),
+              // 文件事件可能还没到，或有未保存的编辑，不能只看编辑器内容。
+              let disk = diskText(), disk.utf8.elementsEqual(session.diskText.utf8) else { return false }
+
+        return true
+    }
+
+    func applyRewrite(_ result: String, to target: RewriteTarget, truncated: Bool) -> Bool {
+        guard !truncated, !result.isEmpty, isCurrent(target) else { return false }
+        let range = target.range
+        let selection = NSRange(location: range.location, length: target.selection ? result.utf16.count : 0)
+        let edit = MarkdownEdit(range: range, replacement: result, selection: selection)
+        guard editor.textView.apply(edit, actionName: "AI 改写") else { return false }
+        if !target.selection {
+            previewTopLine = 0
+            preview.scrollToLine(0)
+        }
+        return true
+    }
 
     // MARK: - 搜索结果
 

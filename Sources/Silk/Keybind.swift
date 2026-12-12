@@ -50,6 +50,12 @@ struct Keybind: Hashable, Sendable {
         return nil
     }
 
+    @MainActor
+    func apply(to item: NSMenuItem) {
+        item.keyEquivalent = key
+        item.keyEquivalentModifierMask = modifiers
+    }
+
     /// 每次重新载入时从菜单收集已有绑定，排除上一轮生成的方向。冲突只取消快捷键。
     @MainActor
     static func resolve(
