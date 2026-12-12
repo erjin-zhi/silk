@@ -67,7 +67,7 @@ enum ImageExport {
 
     /// 图片、整页 PDF 和 A4 分页共享同一份样式、贴纸和宽表格处理。
     @MainActor
-    static func apply(_ template: ImageTemplate, to web: WKWebView) async throws -> Int {
+    static func apply(_ template: ImageTemplate, to web: WKWebView, paginated: Bool = false) async throws -> Int {
         try Task.checkCancellation()
         guard let resources = Resources.previewDirectory else { throw Failure.rendering }
         let css = try String(contentsOf: resources.appending(path: "image.css"), encoding: .utf8)
@@ -78,7 +78,7 @@ enum ImageExport {
         let headerSticker = try asset(template.headerSticker)
         let value = try await web.callAsyncJavaScript(layout, arguments: [
             "css": css, "variables": template.variables, "sticker": sticker, "headerSticker": headerSticker,
-            "layout": template.layout, "art": template.decoration, "font": template.font,
+            "layout": template.layout, "art": template.decoration, "font": template.font, "paginated": paginated,
         ], contentWorld: .defaultClient)
         try Task.checkCancellation()
         guard let height = value as? Int, height > 0 else { throw Failure.rendering }
@@ -109,6 +109,19 @@ enum ImageExport {
     const title = art === 'band' ? main.querySelector(':scope > .blk:first-of-type:has(> h1)') : null;
     await place(headerSticker, 'header', 'image-header', box => (title ?? main).prepend(box));
     await place(sticker, 'footer', 'image-footer', box => main.append(box));
+    // WebKit 打印会忽略 break-after: avoid。把标题和下一块、末段和贴纸放进同一个防拆分容器。
+    // 从后往前处理，让连续的标题也能跟着正文走。保留首块的位置，供色带等装饰定位。
+    if (paginated) {
+      for (const block of [...main.querySelectorAll(':scope > .blk')].reverse()) {
+        const next = block.nextElementSibling;
+        if (!next || block === main.firstElementChild) continue;
+        if (!block.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6)') && !next.matches('.image-footer')) continue;
+        const group = document.createElement('div');
+        group.className = 'blk print-group';
+        block.before(group);
+        group.append(block, next);
+      }
+    }
     await document.fonts.ready;
     for (const node of document.querySelectorAll('table, .katex-display')) {
       const parent = node.parentElement;

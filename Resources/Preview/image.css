@@ -342,3 +342,38 @@ img {
   object-fit: contain;
   border-radius: 0;
 }
+@media print {
+  [data-layout=card] body {
+    padding: 0;
+    background: var(--paper);
+  }
+  [data-layout] .markdown-body {
+    padding-inline: 0;
+    padding-bottom: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  [data-art=none] .markdown-body:not(:has(> .image-header)) {
+    padding-top: 0;
+  }
+  [data-art=band] .markdown-body > .blk:first-of-type:has(> h1) {
+    margin-inline: 0;
+  }
+  table {
+    break-inside: auto;
+  }
+  tr,
+  pre,
+  .code-block,
+  .blk-h,
+  .print-group,
+  .image-footer {
+    break-inside: avoid;
+  }
+  .blk.print-group:has(> .blk-h) {
+    margin-top: 1.65em;
+  }
+  .image-footer {
+    break-before: avoid;
+  }
+}

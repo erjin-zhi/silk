@@ -1,4 +1,4 @@
-/* 仅用于图片导出。模板可调整颜色、排版和页边距，默认值即素白模板。 */
+/* 图片和 PDF 导出共用。模板可调整颜色、排版和页边距，默认值即素白模板。 */
 :root {
   --font-size: 19px;
   --line-height: 1.78;
@@ -227,4 +227,23 @@ img { height: auto; }
   height: 88px;
   object-fit: contain;
   border-radius: 0;
+}
+
+/* A4 页边距由打印器设置。去掉长图外框，保留正文开头的装饰和贴纸空间。 */
+@media print {
+  [data-layout="card"] body { padding: 0; background: var(--paper); }
+  [data-layout] .markdown-body {
+    padding-inline: 0;
+    padding-bottom: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  [data-art="none"] .markdown-body:not(:has(> .image-header)) { padding-top: 0; }
+  /* 长图的色带向两侧延伸到纸边，分页时正文已经没有左右内边距。 */
+  [data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) { margin-inline: 0; }
+
+  table { break-inside: auto; }
+  tr, pre, .code-block, .blk-h, .print-group, .image-footer { break-inside: avoid; }
+  .blk.print-group:has(> .blk-h) { margin-top: 1.65em; }
+  .image-footer { break-before: avoid; }
 }

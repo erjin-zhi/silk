@@ -200,8 +200,9 @@ final class PrintRenderer: NSObject, WKNavigationDelegate {
         webView.navigationDelegate = self
     }
 
-    /// 载入 HTML，等字体和图片都就绪。
-    func load(_ html: String) async throws {
+    /// 载入 HTML，等字体和图片都就绪，再在隔离的脚本环境中应用可选的打印模板。
+    func load(_ html: String, template: ImageTemplate? = nil) async throws {
+        try Task.checkCancellation()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 loaded = continuation
@@ -223,11 +224,35 @@ final class PrintRenderer: NSObject, WKNavigationDelegate {
             """,
             contentWorld: .defaultClient
         )
+        try Task.checkCancellation()
+        if let template { _ = try await ImageExport.apply(template, to: webView, paginated: true) }
+    }
+
+    /// 沿用系统的分页打印路径。每次预览独占一个临时文件，打印完成后才清理。
+    func a4PDF(html: String, template: ImageTemplate?, for window: NSWindow) async throws -> Data {
+        try await load(html, template: template)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Silk-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "preview.pdf")
+        let success = await withCheckedContinuation { continuation in
+            run(for: window, pdf: url, paperSize: NSSize(width: 595, height: 842)) {
+                continuation.resume(returning: $0)
+            }
+        }
+        try Task.checkCancellation()
+        guard success else { throw CocoaError(.fileWriteUnknown) }
+        return try Data(contentsOf: url)
     }
 
     /// 打印或存成 PDF。pdf 不为空时直接写到那个文件，不弹打印面板。
-    func run(for window: NSWindow, pdf: URL?, done: @escaping (Bool) -> Void) {
+    func run(for window: NSWindow, pdf: URL?, paperSize: NSSize? = nil, done: @escaping (Bool) -> Void) {
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        if let paperSize {
+            info.orientation = .portrait
+            info.paperSize = paperSize
+        }
         info.topMargin = 48
         info.bottomMargin = 48
         info.leftMargin = 48
