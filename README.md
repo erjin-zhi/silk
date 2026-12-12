@@ -14,12 +14,12 @@
 
 ## 功能
 
-- **三种模式**：阅读、对照、源码。首次使用对照模式，侧栏展开、窗口居中；之后恢复上次的模式与窗口状态。
+- **三种模式**：阅读、对照、源码。默认首次使用对照模式，侧栏展开、窗口居中。之后恢复上次的模式与窗口状态，也可以在[配置](#配置)里指定打开模式。
 - **对照编辑**：源码和预览双向滚动对齐；点击预览跳到源码，光标所在块在预览中高亮。
 - **文件夹浏览**：侧栏展示 Markdown 文件及修改时间，快速打开支持按文件路径模糊查找。
-- **最近打开**：点工具栏右上角的时钟，或选「文件 → 最近打开」，可以重新打开最近的 5 个文件夹和 10 个文件。名称下方显示所在路径，方便区分同名项目。记录在退出后保留，点「清空记录」可清除历史，已打开的窗口不受影响。
+- **最近打开**：点工具栏右上角的时钟，或选「文件 → 最近打开」，默认保留最近的 5 个文件夹和 10 个文件，数量可调。名称下方显示所在路径，方便区分同名项目。记录在退出后保留，点「清空记录」可清除历史，已打开的窗口不受影响。
 - **文件夹全文搜索**：`⇧⌘F` 在整个文件夹的 Markdown 里搜索文字（不分大小写），列出每处命中所在的行；打开结果会滚到那一行并闪烁提示，对照和源码模式下同时选中命中的文字，之后在源码里按 `⌘G` 可以继续查找。
-- **导出图片**：在「文件 → 导出 → 图片…」里预览整篇长图，可选雾蓝、专业汇报、新途径·汇报、新途径·卡片、新途径·通知、暖笺、素白，保存为 PNG、JPEG 或直接拷贝。通过「模板库」可复制模板、打开个人文件夹、重新载入。详见[模板预览和配置](Templates/README.md)。
+- **导出图片**：在「文件 → 导出 → 图片…」里预览整篇长图，可选雾蓝、专业汇报、新途径·汇报、新途径·卡片、新途径·通知、暖笺、素白，保存为 PNG、JPEG 或直接拷贝。通过「模板库」可拷贝当前模板配置、打开配置文件、重新载入配置。详见[模板预览和配置](Templates/README.md)。
 - **导出 PDF / HTML**：「文件 → 导出」把渲染好的文档存成分页 PDF，或单个独立的 HTML 文件（样式、公式字体、本地图片都嵌在文件里）。导出和打印一律使用浅色主题，折叠内容展开，图表全部画好。
 - **与磁盘原文比较**：「文件 → 与磁盘版本比较…」按行列出编辑器内容与磁盘文件的差异；外部修改引起冲突时，提示条上也有「比较…」。看完可以直接选择存储自己的修改或载入磁盘版本。
 - **Quick Look**：在 Finder 里选中 Markdown 文件按空格，用和阅读模式相同的渲染预览。
@@ -58,6 +58,8 @@
 
 | 操作 | 快捷键 |
 | --- | --- |
+| 打开配置文件 | `⌘,` |
+| 重新载入配置 | `⇧⌘,` |
 | 新建草稿 | `⌘N` |
 | 打开文件或文件夹 | `⌘O` |
 | 快速打开 | `⇧⌘O` |
@@ -71,7 +73,7 @@
 | 在 Finder 中显示 | `⌥⌘R` |
 | 打印 | `⌘P` |
 | 整体放大 / 缩小 / 实际大小（编辑区和预览一起） | `⇧⌘=` / `⇧⌘-` / `⇧⌘0` |
-| 只调编辑区字号：增大 / 减小 | `⌥⌘=` / `⌥⌘-`（「显示 › 编辑器字号」里还能恢复默认 15pt） |
+| 只调编辑区字号：增大 / 减小 | `⌥⌘=` / `⌥⌘-`（「显示 → 编辑器字号」可恢复配置值，默认为 15 pt） |
 
 ### 格式快捷键
 
@@ -87,6 +89,102 @@
 | 引用 | `⌥⌘Q` |
 | 有序 / 无序 / 任务列表 | `⌥⌘O` / `⌥⌘U` / `⌥⌘X` |
 | 代码块 / 表格 | `⌥⌘C` / `⌥⌘T` |
+
+## 配置
+
+按 `⌘,` 或选「Silk → 打开配置文件」，用文本编辑器修改 `~/.config/silk/config.toml`。首次打开时会生成一份全是注释的示例。文件不存在或为空时使用默认值，只需填写想改的项。「Silk → 查看默认配置」可打开[完整默认配置](Resources/Config/default-config.toml)的只读副本。
+
+如果把环境变量 `XDG_CONFIG_HOME` 设为绝对路径，配置文件在 `$XDG_CONFIG_HOME/silk/config.toml`。开发调试时，`SILK_PROFILE=dev` 会把该目录下的配置切换到 `profiles/dev/config.toml`。
+
+下面的配置让之后打开的文档进入阅读模式，编辑时用 18 pt 字号，只保留最近 3 个文件，网页链接用 Safari 打开。
+
+```toml
+mode = "read"
+editor-font-size = 18
+
+[recent]
+files = 3
+
+[link]
+browser = "Safari"
+```
+
+保存约 0.3 秒后自动重读，也可按 `⇧⌘,` 手动重读。出现错误时，「Silk → 配置问题…」会列出行号，来自引用文件的问题还会标出文件名。写错的项会被跳过，其他设置照常生效。如果多行字符串没写完，Silk 会保留上次成功载入的整份配置，首次启动时使用默认值。
+
+### 配置项
+
+使用 UTF-8 编码的 TOML。文字加引号，数字和布尔值不加引号，`#` 后可写注释。顶层键写在所有表之前。表内的键另起一行，像上面的 `[recent]` 和 `files` 那样写。暂不支持带点的键、内联表和跨行数组。
+
+| 所在位置 | 键 | 默认值 | 可选值与生效方式 |
+| --- | --- | --- | --- |
+| 顶层 | `config-file` | 无 | 引用一个文件或一行字符串数组，保存后自动重读 |
+| 顶层 | `mode` | `"last"` | `last` 沿用上次的模式，`read` 阅读，`split` 对照，`source` 源码。只影响之后打开的文档 |
+| 顶层 | `appearance` | `"system"` | `system` 跟随系统，`light` 浅色，`dark` 深色。立即生效，导出和打印始终用浅色 |
+| 顶层 | `zoom` | `1.0` | 整体缩放，可选 0.75、0.85、0.92、1、1.1、1.2、1.35、1.5、1.75、2，其他数值取最近一档 |
+| 顶层 | `editor-font-size` | `15` | 编辑区字号，11–28 的整数 |
+| 顶层 | `editor-font` | `""` | 已安装的字体名，如 `"JetBrains Mono"`。留空或找不到时用系统等宽字体 |
+| `[recent]` | `folders` / `files` | `5` / `10` | 文件夹和文件各保留 0–30 条。减少数量会立即截去超出部分，0 清空该组 |
+| `[link]` | `markdown` | `"silk"` | 本地 Markdown 链接用 `silk` 在当前应用打开，或用 `system` 交给默认应用 |
+| `[link]` | `file` | `"system"` | 其他本地文件用 `system` 交给默认应用，或用 `finder` 在 Finder 中显示 |
+| `[link]` | `browser` | `""` | 网页链接可指定浏览器名称或 bundle ID，如 `"Google Chrome"` 或 `"com.apple.Safari"`。留空或找不到时用系统默认浏览器 |
+| `[image-export]` | `template` | `""` | 默认模板名，留空沿用上次选择，找不到时用第一项 |
+| `[image-export]` | `format` | `"png"` | `png` 或 `jpeg` |
+| `[image-export]` | `builtin-templates` | `true` | 设为 `false` 时只显示自定义模板 |
+| `[[image-template]]` | `name`、`enabled`、排版、颜色和贴纸 | 内置 7 款 | 每个模板单独写一段，详见[模板字段表与预览](Templates/README.md) |
+
+字体、字号和缩放立即应用到所有窗口。快捷键调过的字号和缩放在重启后仍然有效，直到你修改配置中的对应值。「编辑器字号 → 恢复默认」回到配置值，「实际大小」始终回到 1 倍。指定了固定模式后，临时切换模式不会改变下次打开文档的选择。草稿仍会进入可编辑模式。
+
+链接设置在下次点链接时生效，图片设置在下次打开导出表单时生效。最近打开的具体记录、窗口和会话状态等由应用另行保存。自动更新仍在「关于 Silk」里设置。暂不支持用 `[keybind]` 修改通用菜单快捷键。
+
+### 修改图片模板
+
+在「文件 → 导出 → 图片…」里选「模板库 → 拷贝当前模板配置」，把拷贝的段落粘到配置末尾，改名就能新增一款。只想调整某个内置模板时，写同名段落和要改的字段即可。例如下面的配置会更改「专业汇报」的强调色，并隐藏「暖笺」。
+
+```toml
+[[image-template]]
+name = "专业汇报"
+accent-color = "#15675C"
+
+[[image-template]]
+name = "暖笺"
+enabled = false
+```
+
+内置项保留原顺序，同名项逐字段覆盖，没写的字段沿用内置值。新名字按出现顺序排在最后。用户配置中重名时保留第一项并提示，合并后校验不通过的项不显示。
+
+| `[[image-template]]` 字段 | 可选值或含义 |
+| --- | --- |
+| `name`、`enabled` | 名称必填，`enabled` 默认 `true`，设为 `false` 可隐藏 |
+| `layout`、`decoration` | 布局选 `plain`、`card` 或 `report`，装饰选 `none`、`mist`、`hills` 或 `band` |
+| `font`、`font-size`、`line-height`、`padding` | 字体选 `sans` 或 `serif`，正文字号 14–24 px，行高 1.4–2.2 倍，左右内边距 24–80 px |
+| `sticker`、`header-sticker` | 页尾、页首的 PNG 贴纸路径，每张最大 16 MiB，空字符串可移除内置贴纸 |
+| `text-color`、`secondary-color`、`heading-color`、`accent-color`、`link-color` | 正文、次要文字、标题、强调色、链接。所有颜色都写成 `"#RRGGBB"` |
+| `line-color`、`fill-color`、`highlight-color`、`paper-color` | 分隔线、底纹、高亮和纸面颜色 |
+| `frame-start-color`、`frame-middle-color`、`frame-end-color` | 卡片渐变的起始、中间和结束颜色 |
+
+### 拆分文件与 API Key
+
+可以把常用设置放在主文件，另存私人配置或较长的模板。下面的主文件会先读取同目录的 `private.toml`，再读取可选的 `templates.toml`。
+
+```toml
+# config.toml
+config-file = ["private.toml", "?templates.toml"]
+mode = "split"
+```
+
+```toml
+# private.toml
+[link]
+browser = "Safari"
+```
+
+只引用一个文件时也可写 `config-file = "private.toml"`。路径可用绝对路径或 `~/` 开头的路径。相对路径从写下引用的文件所在目录算起，贴纸路径也一样。开头的 `?` 表示文件不存在时不提示。
+
+主文件优先，其余按数组顺序读取。一个文件自己的引用会先读完，再继续读下一项。最多向下引用 3 层，循环引用会被跳过并提示。跨文件的同一设置只取第一次出现的值，同名模板沿用上面的合并规则。主文件和引用文件保存后都会触发重读。
+
+需要分享配置时，将包含 API Key 的整段模型配置放到单独的私人文件，别把它一起分享或提交到 Git。Silk 读取配置时会将权限过宽的主文件和引用文件收紧为 `600`，只在 Silk 配置目录内将相应目录收紧为 `700`，不改外部引用所在目录的权限。
+
+模型的 Key 也可写成 `api-key = "env:DEEPSEEK_API_KEY"`。变量名用英文字母或下划线开头，后面可加数字，不写 `$`。从程序坞或 Finder 启动时，应用通常拿不到 `~/.zshrc` 里 `export` 的变量。Silk 在发请求前先查进程环境，找不到时再用登录 shell 查询，最多等 5 秒。查询成功后会缓存，修改变量后按 `⇧⌘,` 清除缓存。
 
 ## 开发
 
@@ -140,7 +238,7 @@ swift test --scratch-path .build.nosync
 npm --prefix web test
 ```
 
-原生测试覆盖编码、保存与冲突、软链接、文件树、双链、草稿与启动恢复、文件夹搜索、差异对照、HTML 和图片导出、模板加载，以及编辑器排版和外观。预览测试覆盖增量解析与整篇解析的一致性、标题锚点和换行行为。首次运行前端测试前，先执行 `npm --prefix web ci`。
+原生测试覆盖编码、保存与冲突、软链接、文件树、双链、草稿与启动恢复、文件夹搜索、差异对照、HTML 和图片导出、模板加载、TOML 解析、配置合并与自动重载、环境变量读取，以及编辑器排版和外观。预览测试覆盖增量解析与整篇解析的一致性、标题锚点和换行行为。首次运行前端测试前，先执行 `npm --prefix web ci`。
 
 ### 调试
 
@@ -155,10 +253,10 @@ SILK_DEBUG=1 SILK_PROFILE=dev build.nosync/Silk.app/Contents/MacOS/Silk
 ```bash
 swift scripts/debug.swift action=dump path=/tmp/silk-state.txt
 swift scripts/debug.swift action=snapshot path=/tmp/silk-window.png
-swift scripts/debug.swift action=export format=png template=report path=/tmp/silk-report.png
+swift scripts/debug.swift action=export format=png template=专业汇报 path=/tmp/silk-report.png
 ```
 
-调试接口还支持 `action=search query=…`（可加 `pick=N` 直接打开第 N 处结果）、`action=export format=pdf|html|png|jpeg path=…`（图片可加 `template=模板ID`，默认 `mist`）、`action=compare`、`action=about`、`action=checkForUpdates`（可加 `background=1 autoDownload=1` 在后台下载、退出时安装），以及用 `action=windowSnapshot which=sheet|panel|about|front path=…` 截取表单、浮动面板、关于窗口或 Sparkle 的更新窗口等最前面的其他窗口。
+调试接口还支持 `action=search query=…`（可加 `pick=N` 直接打开第 N 处结果）、`action=export format=pdf|html|png|jpeg path=…`（图片可加 `template=模板名`，默认 `雾蓝`）、`action=compare`、`action=about`、`action=checkForUpdates`（可加 `background=1 autoDownload=1` 在后台下载、退出时安装），以及用 `action=windowSnapshot which=sheet|panel|about|front path=…` 截取表单、浮动面板、关于窗口或 Sparkle 的更新窗口等最前面的其他窗口。
 
 Quick Look 扩展随应用一起打包在 `Contents/PlugIns/`。在构建目录里调试时，需要先登记扩展；若同时装了其他提供 Markdown 预览的 App（如 MarkEdit），系统可能优先用它们的扩展，可在「系统设置 → 通用 → 登录项与扩展 → Quick Look」里调整：
 
@@ -170,7 +268,7 @@ qlmanage -p fixtures/showcase.md
 
 扩展运行在沙盒里，读不到外面应用包里的文件，所以打包脚本会把预览资源复制一份到扩展里（不含体积较大的 Mermaid；读不到时图表显示为源码）。文档旁边的本地图片在 Quick Look 中也可能因沙盒限制而不显示。
 
-`SILK_PROFILE` 将窗口恢复记录、最近打开记录和草稿放到独立位置，视图模式与缩放等设置仍使用常规偏好。调试截图无需录屏权限，更多操作见 [DebugHooks.swift](Sources/Silk/DebugHooks.swift)。
+上述 `SILK_PROFILE=dev` 默认使用 `~/.config/silk/profiles/dev/config.toml`，窗口恢复记录、最近打开记录、草稿、视图模式、缩放和编辑器字号也与日常使用分开。调试截图无需录屏权限，更多操作见 [DebugHooks.swift](Sources/Silk/DebugHooks.swift)。
 
 ### 技术结构
 
@@ -180,6 +278,7 @@ qlmanage -p fixtures/showcase.md
 | 源码编辑器 | NSTextView（TextKit 1），增量语法高亮 |
 | Markdown 预览 | 常驻 WKWebView、markdown-it，按块增量更新 DOM |
 | 公式与图表 | 内置 KaTeX；Mermaid 脚本按需加载 |
+| 配置 | Swift 实现的 TOML 子集解析器，内置参考配置和贴纸在 `Resources/Config/` |
 | 文件监听 | FSEvents |
 | 导出与打印 | 预览页交出整篇 HTML，原生端内联样式、字体和图片；PDF 由离屏 WKWebView 按纸张分页，图片使用独立模板排版并将整篇绘制到一张位图 |
 | Quick Look | 沙盒 App 扩展（`Sources/SilkQuickLook/`），加载同一套预览页 |
