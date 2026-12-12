@@ -1,0 +1,90 @@
+# Silk 配置样板
+#
+# 复制到 ~/.config/silk/config.toml 后按需修改，保存约 0.3 秒自动生效，
+# 也可以在 Silk 里按 ⇧⌘, 重新载入。
+# 完整字段、默认值和内置模板：菜单「Silk → 查看默认配置」。
+#
+# 这个文件可以直接提交到 Git，里面没有任何真实 Key。
+# 需要填写 Key 时，推荐写成 env:变量名，从环境变量读取；
+# 或者把 [[ai.provider]] 挪到单独的私人文件，这里只保留引用：
+#   config-file = ["secrets.toml"]
+# 包含真实 Key 的文件不要提交，也不要放进公开同步的目录。
+
+# ───── 显示 ─────
+mode = "split"             # last 沿用上次 / read 阅读 / split 对照 / source 源码
+appearance = "system"      # system 跟随系统 / light 浅色 / dark 深色
+zoom = 1.0                 # 0.75 0.85 0.92 1 1.1 1.2 1.35 1.5 1.75 2
+editor-font-size = 15      # 11–28
+editor-font = ""           # 例如 "JetBrains Mono"；空 = 系统等宽字体
+
+# ───── 最近打开 ─────
+[recent]
+folders = 5                # 0–30
+files = 10                 # 0–30
+
+# ───── 链接 ─────
+[link]
+markdown = "silk"          # silk 在 Silk 里打开 / system 交给默认应用
+file = "system"            # system 用默认应用打开 / finder 在 Finder 中显示
+browser = ""               # 例如 "Google Chrome" 或 "com.apple.Safari"；空 = 系统默认
+
+# ───── 导出默认值 ─────
+[image-export]
+template = "专业汇报"      # 默认模板；空 = 上次用的
+format = "png"             # png / jpeg
+builtin-templates = true   # false = 只用自定义模板
+
+[pdf-export]
+template = "专业汇报"      # "标准" = 不套模板；空 = 上次用的
+page = "a4"                # long 整页 / a4 A4 分页
+
+# ───── 自定义图片模板（图片和 PDF 共用）─────
+# 写同名段落可只覆盖个别字段；enabled = false 隐藏内置模板。
+# 字段说明见 README 和 Templates/README.md。
+[[image-template]]
+name = "部门周报"
+layout = "report"
+font-size = 18
+line-height = 1.72
+padding = 48
+text-color = "#2E3A46"
+secondary-color = "#5F6B78"
+heading-color = "#1B2733"
+accent-color = "#15675C"
+link-color = "#2A66A8"
+line-color = "#DFE6EE"
+fill-color = "#F1F5FA"
+
+# ───── AI 改写 ─────
+# name 是 Silk 里显示的名字；model 填服务商实际提供的模型名或接入点 ID。
+# base-url 使用 HTTPS，只有 localhost、127.0.0.1 和 ::1 允许 HTTP。
+# api-key 推荐写 "env:变量名"，不要把真实 Key 写进这个样板。
+[ai]
+default-provider = "DeepSeek"
+
+# OpenAI 兼容接口
+[[ai.provider]]
+name = "DeepSeek"
+protocol = "openai"
+base-url = "https://api.deepseek.com/v1"
+api-key = "env:DEEPSEEK_API_KEY"
+model = "deepseek-chat"
+max-tokens = 16000
+timeout = 180
+
+# Anthropic Messages 接口
+[[ai.provider]]
+name = "Claude"
+protocol = "anthropic"
+base-url = "https://api.anthropic.com"
+api-key = "env:ANTHROPIC_API_KEY"
+model = "claude-sonnet-5-5"
+max-tokens = 16000
+timeout = 180
+
+# 本机模型，不需要 Key
+[[ai.provider]]
+name = "Ollama"
+protocol = "openai"
+base-url = "http://localhost:11434/v1"
+model = "qwen3:14b"
