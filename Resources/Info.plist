@@ -26,6 +26,11 @@
 	<true/>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>SUFeedURL</key>
 	<string>https://github.com/erjin-zhi/silk/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>

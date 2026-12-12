@@ -13,8 +13,9 @@ import Testing
         #expect(issues.isEmpty)
         #expect(config.templates.count == 7)
         config.templates = []
+        config.ai = AIConfig()
         #expect(config == SilkConfig())
-        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 13)
+        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 16)
     }
 
     @Test func 单项错误回退并指出位置() {

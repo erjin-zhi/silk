@@ -34,6 +34,7 @@ struct SilkConfig: Equatable, Sendable {
     var zoom = 1.0
     var editorFontSize = 15
     var editorFont = ""
+    var ai = AIConfig()
     var recent = RecentConfig()
     var link = LinkConfig()
     var templates: [ImageTemplate] = []
@@ -70,7 +71,11 @@ struct SilkConfig: Equatable, Sendable {
                 config.imageExport.template = reader.string("template") ?? config.imageExport.template
                 config.imageExport.format = reader.string("format", choices: ["png", "jpeg"]) ?? config.imageExport.format
                 config.imageExport.builtinTemplates = reader.bool("builtin-templates") ?? config.imageExport.builtinTemplates
-            case ("image-template", true): continue
+            case ("ai", false):
+                config.ai.defaultProvider = reader.string("default-provider") ?? config.ai.defaultProvider
+                config.ai.builtinActions = reader.bool("builtin-actions") ?? config.ai.builtinActions
+                config.ai.builtinStyles = reader.bool("builtin-styles") ?? config.ai.builtinStyles
+            case ("image-template", true), ("ai.provider", true), ("ai.action", true), ("ai.style", true): continue
             case ("keybind", false):
                 issues.append(table.location.issue("[keybind] 将在之后的版本支持，目前已忽略"))
                 continue
@@ -82,6 +87,7 @@ struct SilkConfig: Equatable, Sendable {
         }
         config.templates = merge("image-template", builtins: config.imageExport.builtinTemplates ? builtins : ParsedConfig(),
                                  user: user, issues: &issues, decode: ImageTemplate.init)
+        config.ai.load(builtins: builtins, user: user, issues: &issues)
         return config
     }
 }
@@ -111,6 +117,16 @@ final class ConfigReader {
             return nil
         }
         return text
+    }
+
+    func required(_ key: String) -> String {
+        if table.fields[key] == nil {
+            problem(key, "[[\(table.name)]] 必须填写 \(key)")
+        } else if let value = string(key) {
+            if value.contains(where: { !$0.isWhitespace }) { return value }
+            problem(key, "\(key) 不能为空白")
+        }
+        return ""
     }
 
     func bool(_ key: String) -> Bool? {
@@ -201,5 +217,108 @@ extension ConfigParser {
             }
         }
         return result + "\""
+    }
+}
+
+struct AIProvider: Equatable, Sendable {
+    enum ProtocolKind: String, Sendable { case openai, anthropic }
+    var name: String
+    var kind: ProtocolKind
+    var baseURL: String
+    var apiKey = ""
+    var model: String
+    var maxTokens = 16000
+    var temperature: Double?
+    var timeout = 180
+
+    var host: String { AIClient.endpoint(baseURL, protocol: kind)?.host ?? "" }
+}
+
+struct AIPreset: Equatable, Sendable {
+    var name: String
+    var prompt: String
+    var hint = ""
+    var keybind: String?
+    var keyLocation: ConfigLocation?
+
+    static func decode(_ name: String, _ reader: ConfigReader) -> AIPreset {
+        let prompt = reader.required("prompt")
+        if prompt.utf8.count > 64 * 1024 { reader.problem("prompt", "prompt 不能超过 64 KiB") }
+        var preset = AIPreset(name: name, prompt: prompt, hint: reader.string("hint") ?? "")
+        if reader.table.name == "ai.action" {
+            preset.keybind = reader.string("keybind")
+            preset.keyLocation = reader.table.fields["keybind"]?.location
+        }
+        return preset
+    }
+}
+
+struct AIConfig: Equatable, Sendable {
+    var defaultProvider = ""
+    var builtinActions = true
+    var builtinStyles = true
+    var providers: [AIProvider] = []
+    var actions: [AIPreset] = []
+    var styles: [AIPreset] = []
+    var bindings: [String: Keybind] = [:]
+    // 也记录隐藏或校验失败的方向，避免「存为方向」追加一个会被忽略的重名段落。
+    var actionNames = Set<String>()
+
+    @MainActor mutating func load(builtins: ParsedConfig, user: ParsedConfig, issues: inout [ConfigIssue]) {
+        var seen = Set<String>()
+        for table in user.tables where table.name == "ai.provider" && table.array {
+            let reader = ConfigReader(table)
+            let name = reader.required("name")
+            if !name.isEmpty && !seen.insert(name).inserted {
+                reader.problem("name", "模型名称重复，已保留第一项")
+            }
+            let rawProtocol = reader.required("protocol")
+            let kind = AIProvider.ProtocolKind(rawValue: rawProtocol)
+            if kind == nil && !rawProtocol.isEmpty {
+                reader.problem("protocol", "protocol 只能是 openai、anthropic")
+            }
+            let base = reader.required("base-url")
+            if !base.isEmpty, let kind, AIClient.endpoint(base, protocol: kind) == nil {
+                reader.problem("base-url", "base-url 必须以 https:// 开头（本机地址除外）")
+            }
+            let model = reader.required("model")
+            let key = reader.string("api-key") ?? ""
+            if key.hasPrefix("env:"), !EnvironmentValue.isValidName(String(key.dropFirst(4))) {
+                reader.problem("api-key", "env: 后请填写合法的环境变量名")
+            } else if key.contains(where: \.isNewline) {
+                reader.problem("api-key", "api-key 不能换行")
+            }
+            let tokens = reader.integer("max-tokens", in: 256...200000) ?? 16000
+            let timeout = reader.integer("timeout", in: 10...1800) ?? 180
+            var temperature: Double?
+            if kind == .anthropic, let field = table.fields["temperature"] {
+                _ = reader.value("temperature")
+                issues.append(field.location.issue("anthropic 协议不支持 temperature，已忽略"))
+            } else {
+                temperature = reader.number("temperature", in: 0...2)
+            }
+            let errors = reader.finish()
+            issues += errors
+            guard errors.isEmpty, let kind else { continue }
+            providers.append(AIProvider(name: name, kind: kind, baseURL: base, apiKey: key, model: model,
+                                        maxTokens: tokens, temperature: temperature, timeout: timeout))
+        }
+        if !defaultProvider.isEmpty && !providers.contains(where: { $0.name == defaultProvider }) {
+            if let field = user.tables.first(where: { $0.name == "ai" })?.fields["default-provider"] {
+                issues.append(field.location.issue("找不到 default-provider 指定的模型，已改用第一个模型"))
+            }
+            defaultProvider = providers.first?.name ?? ""
+        }
+        actions = SilkConfig.merge("ai.action", builtins: builtinActions ? builtins : ParsedConfig(),
+                                   user: user, issues: &issues, decode: AIPreset.decode)
+        styles = SilkConfig.merge("ai.style", builtins: builtinStyles ? builtins : ParsedConfig(),
+                                  user: user, issues: &issues, decode: AIPreset.decode)
+        for table in (builtinActions ? builtins.tables : []) + user.tables where table.name == "ai.action" {
+            if case .string(let name) = table.fields["name"]?.value { actionNames.insert(name) }
+        }
+        bindings = Keybind.resolve(actions.compactMap { preset in
+            guard let key = preset.keybind, let location = preset.keyLocation else { return nil }
+            return (preset.name, key, location)
+        }, in: NSApp?.mainMenu, issues: &issues)
     }
 }
