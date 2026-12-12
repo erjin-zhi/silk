@@ -201,9 +201,30 @@ enum DebugHooks {
                 controller.openSearchResult(result.matches[pick - 1], query: info["query"] ?? "")
             }
         case "export":
-            // 导出到指定位置，不弹存储面板：{"action": "export", "format": "pdf", "path": "/tmp/a.pdf"}
+            // PDF 不传模板时沿用标准分页；也可传 template=雾蓝 page=long 或 page=a4。
             guard let controller, let path = info["path"] else { return }
             let url = URL(fileURLWithPath: path)
+            if info["format"] == "pdf", let window {
+                let name = info["template"] ?? PDFExportConfig.standardTemplate
+                let template = name == PDFExportConfig.standardTemplate ? nil
+                    : ConfigStore.shared.config.templates.first { $0.name == name }
+                guard template != nil || name == PDFExportConfig.standardTemplate else { return log("未找到 PDF 模板 \(name)") }
+                guard let page = PDFExport.Page(rawValue: info["page"] ?? "long") else { return log("PDF 页面应为 long 或 a4") }
+                controller.docView.exportHTML { result in
+                    Task {
+                        do {
+                            let data = try await PDFExport.render(html: result.get(), template: template, page: page, for: window) {
+                                log("文档太长，已切换到 A4 分页")
+                            }
+                            try data.write(to: url, options: .atomic)
+                            log("导出 PDF \(name)")
+                        } catch {
+                            log("导出 PDF 失败：\(error)")
+                        }
+                    }
+                }
+                return
+            }
             if let format = ImageExport.Format(rawValue: info["format"] ?? "") {
                 let name = info["template"] ?? "雾蓝"
                 guard let template = ConfigStore.shared.config.templates.first(where: { $0.name == name })
@@ -225,7 +246,7 @@ enum DebugHooks {
             let choose = controller.chooseExportLocation
             defer { controller.chooseExportLocation = choose }
             controller.chooseExportLocation = { _, done in done(url) }
-            if info["format"] == "pdf" { controller.exportPDF(nil) } else { controller.exportHTML(nil) }
+            controller.exportHTML(nil)
         case "compare":
             controller?.compareWithDisk(nil)
         case "about":

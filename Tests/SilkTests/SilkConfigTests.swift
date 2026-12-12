@@ -15,7 +15,41 @@ import Testing
         config.templates = []
         config.ai = AIConfig()
         #expect(config == SilkConfig())
-        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 16)
+        #expect(config.pdfExport.template.isEmpty && config.pdfExport.page == "long")
+        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 18)
+    }
+
+    @Test func PDF模板按引用合并后的可用列表校验() {
+        let dir = TempDir()
+        let store = ConfigStore(root: dir.url)
+        dir.write("config.toml", "config-file = ['pdf.toml', 'templates.toml']")
+        dir.write("pdf.toml", "[pdf-export]\ntemplate = '周报'\npage = 'a4'")
+        dir.write("templates.toml", "[[image-template]]\nname = '周报'")
+        store.reload()
+        #expect(store.issues.isEmpty)
+        #expect(store.config.pdfExport == PDFExportConfig(template: "周报", page: "a4"))
+
+        dir.write("templates.toml", "[[image-template]]\nname = '周报'\nenabled = false")
+        store.reload()
+        #expect(store.config.pdfExport == PDFExportConfig(template: "标准", page: "a4"))
+        #expect(store.issues.count == 1)
+        #expect(store.issues.first?.location.file?.lastPathComponent == "pdf.toml")
+        #expect(store.issues.first?.location.line == 2)
+    }
+
+    @Test func PDF未知模板和非法页面分别回退_标准无需内置模板() {
+        let dir = TempDir()
+        let store = ConfigStore(root: dir.url)
+        dir.write("config.toml", "[pdf-export]\ntemplate = '不存在'\npage = 'letter'")
+        store.reload()
+        #expect(store.config.pdfExport == PDFExportConfig(template: "标准", page: "long"))
+        #expect(store.issues.map(\.location.line).sorted() == [2, 3])
+
+        dir.write("config.toml", "[image-export]\nbuiltin-templates = false\n[pdf-export]\ntemplate = '标准'")
+        store.reload()
+        #expect(store.config.templates.isEmpty)
+        #expect(store.config.pdfExport.template == "标准")
+        #expect(store.issues.isEmpty)
     }
 
     @Test func 单项错误回退并指出位置() {

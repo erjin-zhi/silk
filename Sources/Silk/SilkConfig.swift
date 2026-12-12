@@ -27,6 +27,12 @@ struct ImageExportConfig: Equatable, Sendable {
     var builtinTemplates = true
 }
 
+struct PDFExportConfig: Equatable, Sendable {
+    static let standardTemplate = "标准"
+    var template = ""
+    var page = "long"
+}
+
 struct SilkConfig: Equatable, Sendable {
     static let zoomLevels = [0.75, 0.85, 0.92, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2]
     var mode = "last"
@@ -39,9 +45,11 @@ struct SilkConfig: Equatable, Sendable {
     var link = LinkConfig()
     var templates: [ImageTemplate] = []
     var imageExport = ImageExportConfig()
+    var pdfExport = PDFExportConfig()
 
     @MainActor static func load(builtins: ParsedConfig, user: ParsedConfig, issues: inout [ConfigIssue]) -> SilkConfig {
         var config = SilkConfig()
+        var pdfTemplateLocation: ConfigLocation?
         for table in builtins.tables + user.tables {
             let reader = ConfigReader(table)
             switch (table.name, table.array) {
@@ -71,6 +79,12 @@ struct SilkConfig: Equatable, Sendable {
                 config.imageExport.template = reader.string("template") ?? config.imageExport.template
                 config.imageExport.format = reader.string("format", choices: ["png", "jpeg"]) ?? config.imageExport.format
                 config.imageExport.builtinTemplates = reader.bool("builtin-templates") ?? config.imageExport.builtinTemplates
+            case ("pdf-export", false):
+                if let name = reader.string("template") {
+                    config.pdfExport.template = name
+                    pdfTemplateLocation = table.fields["template"]?.location
+                }
+                config.pdfExport.page = reader.string("page", choices: ["long", "a4"]) ?? config.pdfExport.page
             case ("ai", false):
                 config.ai.defaultProvider = reader.string("default-provider") ?? config.ai.defaultProvider
                 config.ai.builtinActions = reader.bool("builtin-actions") ?? config.ai.builtinActions
@@ -87,6 +101,12 @@ struct SilkConfig: Equatable, Sendable {
         }
         config.templates = merge("image-template", builtins: config.imageExport.builtinTemplates ? builtins : ParsedConfig(),
                                  user: user, issues: &issues, decode: ImageTemplate.init)
+        let name = config.pdfExport.template
+        if let pdfTemplateLocation, !name.isEmpty, name != PDFExportConfig.standardTemplate,
+           !config.templates.contains(where: { $0.name == name }) {
+            issues.append(pdfTemplateLocation.issue("找不到 [pdf-export] template 指定的模板，已改用「标准」"))
+            config.pdfExport.template = PDFExportConfig.standardTemplate
+        }
         config.ai.load(builtins: builtins, user: user, issues: &issues)
         return config
     }

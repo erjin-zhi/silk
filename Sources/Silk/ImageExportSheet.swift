@@ -12,10 +12,7 @@ final class ImageExportSheet: NSViewController {
 
     private let dimensions = NSTextField(labelWithString: "")
     private let store: ConfigStore
-    private var templates: [ImageTemplate] = []
-    private var issues: [String] = []
-    private let styles = NSPopUpButton()
-    private let manage = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let picker: TemplatePicker
     private let format = NSPopUpButton()
     private let scroll = NSScrollView()
     private let preview = Preview()
@@ -30,6 +27,7 @@ final class ImageExportSheet: NSViewController {
         self.name = name
         self.directory = directory
         self.store = store
+        picker = TemplatePicker(store: store, kind: .image)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -41,19 +39,7 @@ final class ImageExportSheet: NSViewController {
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         dimensions.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         dimensions.textColor = .secondaryLabelColor
-        styles.target = self
-        styles.action = #selector(render)
-        styles.setAccessibilityLabel("图片模板")
-        styles.widthAnchor.constraint(equalToConstant: 148).isActive = true
-        manage.addItem(withTitle: "模板库")
-        for (title, action) in [("拷贝当前模板配置", #selector(copyTemplate)),
-                                ("打开配置文件", #selector(openConfig)),
-                                ("重新载入配置", #selector(reloadTemplates))] {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = self
-            manage.menu?.addItem(item)
-        }
-        let header = NSStackView(views: [title, dimensions, NSView(), styles, manage])
+        let header = NSStackView(views: [title, dimensions, NSView(), picker.styles, picker.manage])
 
         preview.imageScaling = .scaleProportionallyUpOrDown
         preview.setAccessibilityLabel("图片预览")
@@ -98,8 +84,8 @@ final class ImageExportSheet: NSViewController {
         ])
         view = root
         preferredContentSize = size
-        let configured = store.config.imageExport.template
-        loadTemplates(selecting: configured.isEmpty ? store.defaults.string(forKey: "imageTemplate") : configured)
+        picker.onChange = { [weak self] in self?.render() }
+        picker.load()
     }
 
     override func viewWillDisappear() {
@@ -130,41 +116,11 @@ final class ImageExportSheet: NSViewController {
         scroll.reflectScrolledClipView(clip)
     }
 
-    private var selectedTemplate: ImageTemplate? {
-        let index = styles.indexOfSelectedItem
-        return templates.indices.contains(index) ? templates[index] : nil
-    }
-
-    private func loadTemplates(selecting name: String?) {
-        templates = store.config.templates
-        issues = store.issues.map { $0.text(relativeTo: store.url) }
-        styles.removeAllItems()
-        styles.addItems(withTitles: templates.map(\.name))
-        if !templates.isEmpty { styles.selectItem(at: templates.firstIndex { $0.name == name } ?? 0) }
-        manage.toolTip = issues.isEmpty ? nil : issues.joined(separator: "\n")
-        manage.item(at: 0)?.title = issues.isEmpty ? "模板库" : "模板库 ⚠"
-        render()
-    }
-
-    @objc private func reloadTemplates() {
-        store.reload(manual: true)
-        loadTemplates(selecting: selectedTemplate?.name)
-    }
-
-    @objc private func copyTemplate() {
-        guard let selectedTemplate else { return }
-        let board = NSPasteboard.general
-        board.clearContents()
-        board.setString(selectedTemplate.toml, forType: .string)
-    }
-
-    @objc private func openConfig() { store.openConfig() }
-
-    @objc private func render() {
+    private func render() {
         task?.cancel()
         image = nil
         preview.image = nil
-        guard let template = selectedTemplate else {
+        guard let template = picker.selectedTemplate else {
             dimensions.stringValue = ""
             message.stringValue = "未找到可用的图片模板。请检查配置文件后重新载入。"
             message.isHidden = false
@@ -194,10 +150,9 @@ final class ImageExportSheet: NSViewController {
 
     private func setBusy(_ busy: Bool) {
         // 排版时可以换样式或取消，确认写入后才锁定操作。
-        styles.isEnabled = !busy || image == nil
-        manage.isEnabled = styles.isEnabled
-        cancelButton.isEnabled = styles.isEnabled
-        format.isEnabled = styles.isEnabled
+        picker.isEnabled = !busy || image == nil
+        cancelButton.isEnabled = picker.isEnabled
+        format.isEnabled = picker.isEnabled
         copyButton.isEnabled = !busy && image != nil
         saveButton.isEnabled = copyButton.isEnabled
         if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
@@ -237,7 +192,7 @@ final class ImageExportSheet: NSViewController {
                     board.clearContents()
                     guard board.setData(data, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
                 }
-                self?.store.defaults.set(self?.selectedTemplate?.name, forKey: "imageTemplate")
+                self?.picker.remember()
                 self?.store.defaults.set(format.rawValue, forKey: "imageFormat")
                 self?.dismiss(nil)
             } catch {

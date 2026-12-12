@@ -146,4 +146,51 @@ import Testing
         #expect(!styles.itemTitles.contains("我的汇报"))
         #expect(styles.title == "雾蓝")
     }
+
+    @Test func sharedPickerKeepsIndependentSelectionsAndReloadsPDFStyles() throws {
+        _ = NSApplication.shared
+        let dir = TempDir()
+        let suite = "silk-picker-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ConfigStore(root: dir.url, defaults: defaults)
+        store.reload()
+        let image = TemplatePicker(store: store, kind: .image)
+        image.load()
+        image.styles.selectItem(withTitle: "素白")
+        image.remember()
+
+        let pdf = TemplatePicker(store: store, kind: .pdf)
+        var changes = 0
+        pdf.onChange = { changes += 1 }
+        pdf.load()
+        #expect(changes == 1)
+        #expect(pdf.styles.itemTitles == ["标准"] + image.styles.itemTitles)
+        #expect(pdf.selectedTemplate == nil)
+        let menu = try #require(pdf.manage.menu)
+        let copy = try #require(menu.item(withTitle: "拷贝当前模板配置"))
+        let reload = try #require(menu.items.firstIndex { $0.title == "重新载入配置" })
+        menu.update()
+        #expect(!copy.isEnabled)
+
+        pdf.styles.selectItem(withTitle: "暖笺")
+        #expect(pdf.styles.sendAction(pdf.styles.action, to: pdf.styles.target))
+        #expect(changes == 2)
+        #expect(copy.isEnabled)
+        pdf.remember()
+        image.load()
+        pdf.load()
+        #expect(image.selectedTemplate?.name == "素白")
+        #expect(pdf.selectedTemplate?.name == "暖笺")
+
+        dir.write("config.toml", "[[image-template]]\nname = '暖笺'\naccent-color = '#123456'")
+        menu.performActionForItem(at: reload)
+        #expect(changes == 4)
+        #expect(pdf.selectedTemplate?.variables["--accent"] == "#123456")
+        dir.write("config.toml", "[[image-template]]\nname = '暖笺'\nenabled = false")
+        menu.performActionForItem(at: reload)
+        #expect(pdf.styles.title == "标准")
+        #expect(!copy.isEnabled)
+        #expect(!pdf.styles.itemTitles.contains("暖笺"))
+    }
 }

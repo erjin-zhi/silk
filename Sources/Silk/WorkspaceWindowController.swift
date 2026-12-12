@@ -327,19 +327,27 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     // MARK: - 导出
 
-    private var canExportImage: Bool {
+    private var canPreviewExport: Bool {
         docView.fileURL != nil && docView.text.contains { !$0.isWhitespace }
     }
 
     @objc func exportImage(_ sender: Any?) {
-        guard canExportImage, let window, window.attachedSheet == nil else { return }
+        presentExportSheet { ImageExportSheet(html: $0, name: $1, directory: $2) }
+    }
+
+    @objc func exportPDF(_ sender: Any?) {
+        presentExportSheet { PDFExportSheet(html: $0, name: $1, directory: $2) }
+    }
+
+    private func presentExportSheet(_ makeSheet: @escaping (String, String, URL?) -> NSViewController) {
+        guard canPreviewExport, let window, window.attachedSheet == nil else { return }
         let file = docView.fileURL
         let name = exportName
         let directory = exportDirectory
         docView.exportHTML { [weak self] result in
             guard let self, self.docView.fileURL == file, window.attachedSheet == nil else { return }
             do {
-                let sheet = ImageExportSheet(html: try result.get(), name: name, directory: directory)
+                let sheet = makeSheet(try result.get(), name, directory)
                 window.contentViewController?.presentAsSheet(sheet)
             } catch {
                 self.showError(error)
@@ -354,18 +362,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                     try Data(result.get().utf8).write(to: url, options: .atomic)
                 } catch {
                     self?.showError(error)
-                }
-            }
-        }
-    }
-
-    @objc func exportPDF(_ sender: Any?) {
-        chooseExportLocation("pdf") { [weak self] url in
-            self?.docView.printDocument(toPDF: url) { result in
-                switch result {
-                case .success(true): break
-                case .success(false): self?.showError(CocoaError(.fileWriteUnknown))
-                case .failure(let error): self?.showError(error)
                 }
             }
         }
@@ -498,8 +494,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             menuItem.title = isDraft ? "存储…" : "存储"
             return isDraft || docView.isDirty
         case #selector(revealInFinder(_:)): return !isDraft
-        case #selector(printDocument(_:)), #selector(exportHTML(_:)), #selector(exportPDF(_:)): return docView.fileURL != nil
-        case #selector(exportImage(_:)): return canExportImage
+        case #selector(printDocument(_:)), #selector(exportHTML(_:)): return docView.fileURL != nil
+        case #selector(exportImage(_:)), #selector(exportPDF(_:)): return canPreviewExport
         case #selector(aiRewrite(_:)), #selector(aiQuickRewrite(_:)):
             return window?.attachedSheet == nil && docView.canRewrite
         case #selector(compareWithDisk(_:)): return !isDraft && docView.fileURL != nil

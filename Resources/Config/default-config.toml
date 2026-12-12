@@ -25,7 +25,12 @@ template = ""              # 默认模板名；空 = 上次用的
 format = "png"             # png / jpeg
 builtin-templates = true   # false = 不要内置模板，只用下面自己写的
 
-# 图片模板按这里的先后顺序显示。用同名段落修改个别字段，enabled = false 隐藏。
+# ───── 导出 PDF ─────
+[pdf-export]
+template = ""              # 默认模板名；空 = 上次用的；"标准" = 不套模板
+page = "long"              # long 整页 / a4 A4 分页。「标准」只能用 A4 分页
+
+# 图片和 PDF 共用下面的模板，按这里的先后顺序显示。用同名段落修改个别字段，enabled = false 隐藏。
 # layout = plain / card / report，decoration = none / mist / hills / band，font = sans / serif
 # font-size 为 14–24，line-height 为 1.4–2.2，padding 为 24–80。颜色用 #RRGGBB。
 # sticker 是页尾贴纸，header-sticker 是页首贴纸。PNG 相对路径从定义它的配置文件算起。
