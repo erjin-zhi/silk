@@ -50,6 +50,54 @@ fill-color = "#ECF6F3"
 
 贴纸可写绝对路径、以 `~/` 开头的路径，或相对于**写这行配置的文件**的路径。每张 PNG 最大 16 MiB，须为普通文件。拷贝到剪贴板时使用绝对路径，分享给他人时请一起提供贴纸并调整路径。
 
+## 把模板放在单独的文件里
+
+用顶层的 `config-file` 就能把模板、写作方向与风格、模型与 Key 分开存放。下面四个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
+
+```toml
+# ~/.config/silk/config.toml
+config-file = ["?templates.toml", "?ai.toml", "secrets.toml"]
+mode = "split"
+```
+
+```toml
+# ~/.config/silk/templates.toml
+[[image-template]]
+name = "部门周报"
+layout = "report"
+accent-color = "#15675C"
+sticker = "logo.png"  # 放在 templates.toml 旁边，没有贴纸就删掉这一行
+
+[[image-template]]
+name = "新途径·汇报"
+accent-color = "#15675C"  # 只覆盖这款内置模板的强调色
+```
+
+```toml
+# ~/.config/silk/ai.toml
+[[ai.action]]
+name = "周报摘要"
+prompt = "按项目列出本周结论和待办，保留关键数字。"
+
+[[ai.style]]
+name = "团队简报"
+prompt = "先给结论，每个项目单独一段，用短句说明进展。"
+```
+
+```toml
+# ~/.config/silk/secrets.toml
+[[ai.provider]]
+name = "DeepSeek"
+protocol = "openai"
+base-url = "https://api.deepseek.com/v1"
+model = "deepseek-chat"
+api-key = "env:DEEPSEEK_API_KEY"
+```
+
+文件名可以自定，每份文件都能写任意配置段。只支持具体文件路径，不会读取整个文件夹或展开 `templates/*.toml`。如果把引用改成 `"?templates/weekly.toml"`，其中的 `sticker = "logo.png"` 就会从 `templates/weekly.toml` 旁边加载 `templates/logo.png`。
+
+内置项按字段覆盖，新增项按出现顺序追加。主文件优先，引用文件按数组顺序深度优先展开。保管好含有 Key 的文件，分享时只需提供模板和它引用的图片。更多规则见[配置](../README.md#配置)。
+
 ## 随应用分发
 
 内置模板和贴纸在 [Resources/Config](../Resources/Config/)，打包时一起复制。预览图保留在本目录的 `Previews/` 中。模板不执行脚本，也不接受任意 HTML 或 CSS。新途径模板使用的小新都是基于标准形象制作的衍生贴纸。

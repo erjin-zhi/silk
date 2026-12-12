@@ -7,6 +7,7 @@ import WebKit
 ///   通知名 com.erjinzhi.silk.debug，userInfo：
 ///   {"action": "snapshot", "path": "/tmp/a.png"}
 ///   {"action": "open", "path": "/some/file.md"}
+///   {"action": "aiRewrite", "direction": "润色", "style": "公众号"}    只预选，不发请求
 ///   {"action": "mode", "mode": "split"}
 ///   {"action": "previewScroll", "y": "1200"}  模拟用户滚预览
 ///   {"action": "editorScroll", "y": "800"}    模拟用户滚编辑器
@@ -62,6 +63,8 @@ enum DebugHooks {
             Task { await snapshot(window, to: path) }
         case "open":
             if let path = info["path"] { (NSApp.delegate as? AppDelegate)?.open(URL(fileURLWithPath: path)) }
+        case "aiRewrite":
+            controller?.presentRewrite(direction: info["direction"], style: info["style"])
         case "mode":
             switch info["mode"] {
             case "read": controller?.showReadMode(nil)
@@ -106,6 +109,11 @@ enum DebugHooks {
                 return nil
             }
             guard let item = find(NSApp.mainMenu), let action = item.action else { return log("快捷键 \(chars)：没对上") }
+            // 调试通知也能模拟方向快捷键，不能据此把文档发送给模型。
+            if action == #selector(WorkspaceWindowController.aiQuickRewrite(_:)) {
+                controller?.presentRewrite(direction: item.representedObject as? String)
+                return
+            }
             // 调试实例不是活跃应用时第一响应者常常不是编辑器，格式命令直接交给编辑器。
             let editor = findEditor(in: window.contentView)?.textView
             if let editor, editor.responds(to: action) { window.makeFirstResponder(editor) }
