@@ -87,6 +87,12 @@ struct SilkConfig: Equatable, Sendable {
                 config.pdfExport.page = reader.string("page", choices: ["long", "a4"]) ?? config.pdfExport.page
             case ("ai", false):
                 config.ai.defaultProvider = reader.string("default-provider") ?? config.ai.defaultProvider
+                if let prompt = reader.string("system-prompt") {
+                    // 留空等于没写，用内置的那段，免得把角色说明整段清掉。
+                    let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    config.ai.systemPrompt = trimmed.isEmpty ? AIPrompt.defaultSystemPrompt : trimmed
+                }
+                config.ai.contextLimit = reader.integer("context-limit", in: 0...1_000_000) ?? config.ai.contextLimit
                 // 旧版的方向和风格预设已经去掉，留在配置里的相关设置直接忽略，不算问题。
                 _ = reader.value("builtin-actions")
                 _ = reader.value("builtin-styles")
@@ -257,6 +263,10 @@ struct AIProvider: Equatable, Sendable {
 
 struct AIConfig: Equatable, Sendable {
     var defaultProvider = ""
+    /// 角色和改写原则，可在配置里整段替换。输出格式由 Silk 固定追加，不在这里。
+    var systemPrompt = AIPrompt.defaultSystemPrompt
+    /// 改选区时附带的全文最多多少字；超过只带选区前后各一部分，0 = 不带全文。
+    var contextLimit = 20000
     var providers: [AIProvider] = []
 
     /// 菜单的发送提示和表单使用同一份选择顺序，避免记住的模型和配置默认值指向不同站点。

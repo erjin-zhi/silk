@@ -3,6 +3,8 @@ import Foundation
 struct AIRequest: Equatable, Sendable {
     var system: String
     var user: String
+    /// 文档里发出去的各段原文。服务报错回显请求内容时，这些都要换成 ***。
+    var sensitive: [String] = []
 }
 
 enum AIEvent: Equatable, Sendable {
@@ -223,7 +225,9 @@ struct AIClient: Sendable {
             var safe = detail
             // 先脱敏再截断，避免截断点落在密钥中间时暴露前半段。
             let body = prompt.user.components(separatedBy: "【文档】\n").last ?? ""
-            for value in [key, prompt.user, body] where !value.isEmpty {
+            // 长的先换，免得短的先把长的拆散后再也对不上。
+            let values = ([key, prompt.user, body] + prompt.sensitive).sorted { $0.count > $1.count }
+            for value in values where !value.isEmpty {
                 safe = safe.replacingOccurrences(of: value, with: "***")
             }
             safe = safe.trimmingCharacters(in: .whitespacesAndNewlines)

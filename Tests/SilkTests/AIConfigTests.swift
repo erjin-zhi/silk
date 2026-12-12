@@ -35,6 +35,24 @@ import Testing
         #expect(store.config.ai.providers.map(\.name) == ["本地"])
     }
 
+    @Test func 系统提示词和上下文字数可配置() {
+        let dir = TempDir()
+        let store = ConfigStore(root: dir.url)
+        store.reload()
+        #expect(store.config.ai.systemPrompt == AIPrompt.defaultSystemPrompt)
+        #expect(store.config.ai.contextLimit == 20000)
+        dir.write("config.toml", "[ai]\nsystem-prompt = \"\"\"\n你是公文编辑。\n\"\"\"\ncontext-limit = 0\n")
+        store.reload()
+        #expect(store.issues.isEmpty)
+        #expect(store.config.ai.systemPrompt == "你是公文编辑。")
+        #expect(store.config.ai.contextLimit == 0)
+        dir.write("config.toml", "[ai]\nsystem-prompt = \"  \"\ncontext-limit = -1\n")
+        store.reload()
+        #expect(store.config.ai.systemPrompt == AIPrompt.defaultSystemPrompt)
+        #expect(store.config.ai.contextLimit == 20000)
+        #expect(store.issues.count == 1)
+    }
+
     @Test func 模型校验与边界() {
         let invalid = ["name", "protocol", "model", "base-url"].map { field in
             provider.split(separator: "\n").filter { !$0.hasPrefix(field) }.joined(separator: "\n")

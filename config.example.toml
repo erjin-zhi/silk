@@ -61,6 +61,11 @@ fill-color = "#F1F5FA"
 # api-key 推荐写 "env:变量名"，不要把真实 Key 写进这个样板。
 [ai]
 default-provider = "DeepSeek"
+context-limit = 20000      # 改选区时附带全文的字数上限；0 = 只发选区
+# 系统提示词不写就用内置的中文文案编辑说明；要换口吻时整段写在这里：
+# system-prompt = """
+# 你是一名公文编辑，按用户的编辑要求修改 Markdown 文档……
+# """
 
 # OpenAI 兼容接口
 [[ai.provider]]

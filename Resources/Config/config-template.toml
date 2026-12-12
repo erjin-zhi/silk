@@ -13,6 +13,10 @@
 # browser = "Google Chrome"
 
 # AI 模型，可以写多个，用 [ai] default-provider 指定默认
+# [ai]
+# system-prompt = "你是一名中文文案编辑，按用户的编辑要求修改 Markdown 文档。"
+# context-limit = 20000          # 改选区时最多附带多少字全文；0 = 只发选区
+#
 # [[ai.provider]]
 # name = "DeepSeek"
 # protocol = "openai"

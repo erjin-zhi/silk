@@ -57,7 +57,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
          store: ConfigStore = .shared, instruction text: String = "", client: AIClient? = nil) {
         self.document = document
         self.target = target
-        prompt = AIPrompt(original: target.original, selection: target.selection)
+        prompt = AIPrompt(target: target)
         self.store = store
         self.client = client ?? AIClient(environment: store.environment)
         selectionAvailable = target.selection
@@ -352,7 +352,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
             return false
         }
         target = next
-        prompt = AIPrompt(original: next.original, selection: true)
+        prompt = AIPrompt(target: next)
         selectionAvailable = true
         scope.setEnabled(true, forSegment: 0)
         updateScope()
@@ -370,7 +370,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
             return
         }
         target = next
-        prompt = AIPrompt(original: next.original, selection: next.selection)
+        prompt = AIPrompt(target: next)
         updateScope()
         resetOutput()
     }
@@ -426,7 +426,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSPopoverDel
         rememberInstruction(instructionText)
         resetOutput()
         let prompt = self.prompt
-        let request = prompt.request(instruction: instructionText)
+        let request = prompt.request(instruction: instructionText, settings: store.config.ai)
         let warning = showLengthWarning ? longText + "。 " : ""
         status.stringValue = warning + (model.apiKey.hasPrefix("env:") ? "正在读取环境变量…" : "正在生成…")
         task = Task { [weak self, client] in

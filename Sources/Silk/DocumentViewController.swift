@@ -650,6 +650,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     struct RewriteTarget {
         let original: String
         let selection: Bool
+        /// 取选区那一刻的整篇文字，改选区时作为上下文发给模型。
+        let document: String
         fileprivate let session: DocumentSession
         let range: NSRange
         fileprivate let selectedRange: NSRange?
@@ -742,8 +744,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
             range = NSRange(location: 0, length: text.utf16.count)
         }
         guard range.length > 0, let span = Range(range, in: text) else { return nil }
-        let target = RewriteTarget(original: String(text[span]), selection: selection, session: session,
-                                   range: range, selectedRange: selectedRange)
+        let target = RewriteTarget(original: String(text[span]), selection: selection, document: text,
+                                   session: session, range: range, selectedRange: selectedRange)
         rewriting = target
         return target
     }
