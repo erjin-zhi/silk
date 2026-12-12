@@ -16,8 +16,8 @@ final class EditorView: NSScrollView, @preconcurrency NSTextStorageDelegate {
     /// 改过、还没重新着色的范围（随后续编辑平移）。
     private var pendingHighlight: NSRange?
 
-    init(fontSize: CGFloat) {
-        highlighter = MarkdownHighlighter(fontSize: fontSize)
+    init(fontSize: CGFloat, fontName: String = "") {
+        highlighter = MarkdownHighlighter(fontSize: fontSize, fontName: fontName)
         textView = MarkdownTextView(usingTextLayoutManager: false)
         super.init(frame: .zero)
         textView.baseAttributes = { [highlighter] in highlighter.baseAttributes }
@@ -123,8 +123,9 @@ final class EditorView: NSScrollView, @preconcurrency NSTextStorageDelegate {
         programmaticScroll = false
     }
 
-    func setFontSize(_ size: CGFloat) {
-        highlighter.setFontSize(size)
+    func setFont(size: CGFloat, name: String) {
+        guard size != highlighter.fontSize || name != highlighter.fontName else { return }
+        highlighter.setFont(size: size, name: name)
         textView.typingAttributes = highlighter.baseAttributes
         if let storage = textView.textStorage { highlighter.highlightAll(storage) }
     }

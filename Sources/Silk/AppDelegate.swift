@@ -34,6 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func configChanged() {
+        let config = ConfigStore.shared.config
+        switch config.appearance {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: NSApp.appearance = nil
+        }
+        recentItems.apply(config.recent)
         NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "配置问题…")?.isHidden = ConfigStore.shared.issues.isEmpty
     }
 

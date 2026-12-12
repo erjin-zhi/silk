@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class MarkdownHighlighter {
     private(set) var fontSize: CGFloat
+    private(set) var fontName: String
     /// 代码块：start 是开头围栏行的位置，close 是结尾围栏行的位置（没闭合为 nil），end 是代码块结束位置。
     struct Fence: Equatable {
         var start: Int
@@ -25,20 +26,28 @@ final class MarkdownHighlighter {
         return style
     }()
 
-    init(fontSize: CGFloat) {
+    init(fontSize: CGFloat, fontName: String = "") {
         self.fontSize = fontSize
+        self.fontName = fontName
         makeFonts()
     }
 
-    func setFontSize(_ size: CGFloat) {
+    func setFont(size: CGFloat, name: String) {
         fontSize = size
+        fontName = name
         makeFonts()
     }
 
     private func makeFonts() {
-        font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        boldFont = .monospacedSystemFont(ofSize: fontSize, weight: .bold)
-        italicFont = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+        let manager = NSFontManager.shared
+        if !fontName.isEmpty, let custom = NSFont(name: fontName, size: fontSize) {
+            font = custom
+            boldFont = manager.convert(font, toHaveTrait: .boldFontMask)
+        } else {
+            font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            boldFont = .monospacedSystemFont(ofSize: fontSize, weight: .bold)
+        }
+        italicFont = manager.convert(font, toHaveTrait: .italicFontMask)
     }
 
     var baseAttributes: [NSAttributedString.Key: Any] {

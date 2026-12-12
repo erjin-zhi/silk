@@ -16,6 +16,7 @@ final class RecentItems: NSObject, NSMenuDelegate {
     private let defaults: UserDefaults
     private let system: (any SystemRecentDocuments)?
     private static let key = "recentItems"
+    private var limits = RecentConfig()
     private var folders: [String] = []
     private var files: [String] = []
     private var workspaceRoots: [String: String] = [:]
@@ -50,6 +51,15 @@ final class RecentItems: NSObject, NSMenuDelegate {
         }
     }
 
+    func apply(_ limits: RecentConfig) {
+        self.limits = limits
+        let expired = Array(folders.dropFirst(limits.folders)) + files.dropFirst(limits.files)
+        if !expired.isEmpty {
+            expired.forEach(remove)
+            save()
+        }
+    }
+
     func note(_ url: URL, isDirectory: Bool, workspaceRoot: URL? = nil) {
         let path = url.standardizedFileURL.path
         let canonical = MarkdownFiles.canonicalPath(of: url)
@@ -60,8 +70,10 @@ final class RecentItems: NSObject, NSMenuDelegate {
             }
         }
         insert(path, isDirectory: isDirectory)
-        if canonical != path { canonicalPaths[path] = canonical }
-        if !isDirectory { workspaceRoots[path] = workspaceRoot?.standardizedFileURL.path }
+        if (isDirectory ? limits.folders : limits.files) > 0 {
+            if canonical != path { canonicalPaths[path] = canonical }
+            if !isDirectory { workspaceRoots[path] = workspaceRoot?.standardizedFileURL.path }
+        }
         save()
         system?.noteNewRecentDocumentURL(url)
     }
@@ -70,10 +82,10 @@ final class RecentItems: NSObject, NSMenuDelegate {
         remove(path)
         if isDirectory {
             folders.insert(path, at: 0)
-            if folders.count > 5, let oldest = folders.last { remove(oldest) }
+            if folders.count > limits.folders, let oldest = folders.last { remove(oldest) }
         } else {
             files.insert(path, at: 0)
-            if files.count > 10, let oldest = files.last { remove(oldest) }
+            if files.count > limits.files, let oldest = files.last { remove(oldest) }
         }
     }
 

@@ -1,5 +1,44 @@
 import AppKit
 
+/// 快捷键的临时值只适用于调整时的配置。旧版本没有记配置值，当时的默认值固定为 1 和 15。
+enum DisplayAdjustment: String {
+    case zoom, editorFontSize
+
+    private var baselineKey: String { rawValue + "Baseline" }
+
+    func retained(_ value: Double?, baseline: Double?, configured: Double) -> Double? {
+        let original = baseline ?? (self == .zoom ? 1 : 15)
+        guard configured == original, let value else { return nil }
+        switch self {
+        case .zoom: return SilkConfig.zoomLevels.contains(value) ? value : nil
+        case .editorFontSize: return (11...28).contains(value) ? value : nil
+        }
+    }
+
+    @MainActor private func configured(in store: ConfigStore) -> Double {
+        switch self {
+        case .zoom: store.config.zoom
+        case .editorFontSize: Double(store.config.editorFontSize)
+        }
+    }
+
+    @MainActor func current(in store: ConfigStore) -> CGFloat {
+        let defaults = store.defaults
+        let configured = configured(in: store)
+        guard let saved = defaults.object(forKey: rawValue) as? Double else { return configured }
+        let baseline = defaults.object(forKey: baselineKey) as? Double
+        if let value = retained(saved, baseline: baseline, configured: configured) { return value }
+        defaults.removeObject(forKey: rawValue)
+        defaults.removeObject(forKey: baselineKey)
+        return configured
+    }
+
+    @MainActor func remember(_ value: CGFloat, in store: ConfigStore) {
+        store.defaults.set(configured(in: store), forKey: baselineKey)
+        store.defaults.set(Double(value), forKey: rawValue)
+    }
+}
+
 /// 右侧文档区：源码编辑器 + 预览，三种模式，滚动对照，读写文件。
 @MainActor
 final class DocumentViewController: NSViewController, NSTextViewDelegate {
@@ -17,7 +56,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         didSet { onDirtyChange?(isDirty) }
     }
     private(set) var mode: ViewMode
-    private var zoom: CGFloat
+    private let store: ConfigStore
+    private(set) var zoom: CGFloat
     /// 编辑区的基础字号（缩放 1 倍时），和整体缩放分开调。
     private(set) var editorFontSize: CGFloat
 
@@ -35,22 +75,38 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     var onSessionChange: (() -> Void)?
 
     private static let modeKey = "viewMode"
-    private static let zoomKey = "zoom"
-    private static let editorFontSizeKey = "editorFontSize"
-    static let defaultEditorFontSize: CGFloat = 15
     static let editorFontSizeRange: ClosedRange<CGFloat> = 11...28
 
-    init() {
-        // 没选过模式时用对照（左边写、右边预览）；选过就用上次的。
-        mode = ViewMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .split
-        let savedZoom = UserDefaults.standard.double(forKey: Self.zoomKey)
-        zoom = savedZoom > 0 ? savedZoom : 1
-        let savedSize = CGFloat(UserDefaults.standard.double(forKey: Self.editorFontSizeKey))
-        editorFontSize = savedSize > 0
-            ? min(max(savedSize, Self.editorFontSizeRange.lowerBound), Self.editorFontSizeRange.upperBound)
-            : Self.defaultEditorFontSize
-        editor = EditorView(fontSize: editorFontSize * zoom)
+    private static func openingMode(in store: ConfigStore) -> ViewMode {
+        ViewMode(rawValue: store.config.mode)
+            ?? ViewMode(rawValue: store.defaults.string(forKey: modeKey) ?? "") ?? .split
+    }
+
+    init(store: ConfigStore = .shared) {
+        self.store = store
+        mode = Self.openingMode(in: store)
+        zoom = DisplayAdjustment.zoom.current(in: store)
+        editorFontSize = DisplayAdjustment.editorFontSize.current(in: store)
+        editor = EditorView(fontSize: editorFontSize * zoom, fontName: store.config.editorFont)
         super.init(nibName: nil, bundle: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(configChanged), name: .silkConfigDidChange, object: store
+        )
+    }
+
+    @objc private func configChanged() {
+        // 当前文档保持原模式，切换文档时再读 mode。
+        let newZoom = DisplayAdjustment.zoom.current(in: store)
+        if newZoom != zoom {
+            zoom = newZoom
+            preview.setZoom(zoom)
+        }
+        editorFontSize = DisplayAdjustment.editorFontSize.current(in: store)
+        updateEditorFont()
+    }
+
+    private func updateEditorFont() {
+        editor.setFont(size: editorFontSize * zoom, name: store.config.editorFont)
     }
 
     @available(*, unavailable)
@@ -153,6 +209,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
             return false
         }
         if let current = fileURL { positions[current] = previewTopLine }
+        setMode(Self.openingMode(in: store), remember: false)
         self.session = session
         isDirty = false
         hideBanner()
@@ -355,7 +412,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         guard newMode != mode else { return }
         let old = mode
         mode = newMode
-        if remember { UserDefaults.standard.set(newMode.rawValue, forKey: Self.modeKey) }
+        if remember && store.config.mode == "last" { store.defaults.set(newMode.rawValue, forKey: Self.modeKey) }
+        guard isViewLoaded else { onModeChange?(newMode); return }
         applyMode(animated: false)
 
         // 切过去时，让新露出来的那一边对齐到原来正在看的位置。
@@ -395,21 +453,21 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     // MARK: - 缩放
 
     func changeZoom(by step: Int) {
-        let levels: [CGFloat] = [0.75, 0.85, 0.92, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2]
-        let index = levels.firstIndex { $0 >= zoom - 0.001 } ?? 3
-        zoom = step == 0 ? 1 : levels[max(0, min(levels.count - 1, index + step))]
-        UserDefaults.standard.set(zoom, forKey: Self.zoomKey)
+        let levels = SilkConfig.zoomLevels
+        let index = levels.firstIndex { $0 >= Double(zoom) - 0.001 } ?? 3
+        zoom = step == 0 ? 1 : CGFloat(levels[max(0, min(levels.count - 1, index + step))])
+        DisplayAdjustment.zoom.remember(zoom, in: store)
         preview.setZoom(zoom)
-        editor.setFontSize(editorFontSize * zoom)
+        updateEditorFont()
     }
 
     /// 只调编辑区字号，预览不动。step 为 0 时恢复默认。
     func changeEditorFontSize(by step: Int) {
         let range = Self.editorFontSizeRange
-        let size = step == 0 ? Self.defaultEditorFontSize : editorFontSize + CGFloat(step)
+        let size = step == 0 ? CGFloat(store.config.editorFontSize) : editorFontSize + CGFloat(step)
         editorFontSize = min(max(size, range.lowerBound), range.upperBound)
-        UserDefaults.standard.set(Double(editorFontSize), forKey: Self.editorFontSizeKey)
-        editor.setFontSize(editorFontSize * zoom)
+        DisplayAdjustment.editorFontSize.remember(editorFontSize, in: store)
+        updateEditorFont()
     }
 
     // MARK: - 打印与导出

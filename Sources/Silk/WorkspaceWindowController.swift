@@ -216,33 +216,36 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             if wiki.isEmpty, let fragment = url.fragment(percentEncoded: false) {
                 docView.scrollToFragment(fragment)
             } else if let target = workspace.resolveWikiLink(wiki, from: docView.fileURL) {
-                openFile(target, fragment: url.fragment(percentEncoded: false))
+                follow(target, fragment: url.fragment(percentEncoded: false))
             } else {
                 NSSound.beep()
             }
             return
         }
-        switch url.scheme {
-        case "silk-file":
-            let file = URL(fileURLWithPath: url.path).standardizedFileURL
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
-                NSSound.beep()
-                return
-            }
-            if isDirectory.boolValue {
-                NSWorkspace.shared.activateFileViewerSelecting([file])
-            } else if MarkdownFiles.isMarkdown(file) {
-                if workspace.contains(file) {
-                    openFile(file, fragment: url.fragment(percentEncoded: false))
-                } else {
-                    (NSApp.delegate as? AppDelegate)?.open(file, fragment: url.fragment(percentEncoded: false))
-                }
+        let file = url.scheme == "silk-file" ? URL(fileURLWithPath: url.path).standardizedFileURL : url
+        follow(file, fragment: url.fragment(percentEncoded: false))
+    }
+
+    private func follow(_ target: URL, fragment: String?) {
+        var directory: ObjCBool = false
+        if target.isFileURL && !FileManager.default.fileExists(atPath: target.path, isDirectory: &directory) {
+            NSSound.beep()
+            return
+        }
+        let workspaceApp = NSWorkspace.shared
+        switch ConfigStore.shared.config.link.destination(for: target, directory: directory.boolValue) {
+        case .finder:
+            workspaceApp.activateFileViewerSelecting([target])
+        case .silk:
+            if workspace.contains(target) {
+                openFile(target, fragment: fragment)
             } else {
-                NSWorkspace.shared.open(file)
+                (NSApp.delegate as? AppDelegate)?.open(target, fragment: fragment)
             }
-        default:
-            NSWorkspace.shared.open(url)
+        case .browser(let app):
+            workspaceApp.open([target], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        case .system:
+            workspaceApp.open(target)
         }
     }
 
@@ -591,5 +594,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         default:
             return nil
         }
+    }
+}
+
+extension LinkConfig {
+    enum Destination: Equatable { case silk, system, finder, browser(URL) }
+
+    func destination(for url: URL, directory: Bool = false) -> Destination {
+        if url.isFileURL || url.scheme == "silk-file" {
+            if directory { return .finder }
+            if MarkdownFiles.isMarkdown(url) { return markdown == "silk" ? .silk : .system }
+            return file == "finder" ? .finder : .system
+        }
+        if let browser, ["http", "https"].contains(url.scheme?.lowercased()) { return .browser(browser) }
+        return .system
     }
 }

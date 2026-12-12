@@ -57,3 +57,31 @@ import Testing
         #expect(app?.item(withTitle: "配置问题…")?.isHidden == true)
     }
 }
+
+extension SilkConfigTests {
+    @Test func 链接按目标类型分别打开() {
+        let markdown = URL(filePath: "/tmp/文档.md")
+        let image = URL(filePath: "/tmp/照片.png")
+        let web = URL(string: "https://example.org")!
+        let app = URL(filePath: "/Applications/Safari.app")
+        #expect(LinkConfig().destination(for: markdown) == .silk)
+        #expect(LinkConfig().destination(for: image) == .system)
+        #expect(LinkConfig().destination(for: web) == .system)
+        let custom = LinkConfig(markdown: "system", file: "finder", browser: app)
+        #expect(custom.destination(for: markdown) == .system)
+        #expect(custom.destination(for: image) == .finder)
+        #expect(custom.destination(for: web) == .browser(app))
+        #expect(custom.destination(for: URL(string: "mailto:user@example.org")!) == .system)
+    }
+
+    @Test func 最近文件立即截短且可隐藏分组() {
+        let env = DraftAndLaunchTests.Env()
+        let recent = env.app().recentItems
+        recent.note(env.dir.url, isDirectory: true)
+        for i in 1...6 { recent.note(env.dir.write("\(i).md", "内容"), isDirectory: false) }
+        recent.apply(RecentConfig(folders: 0, files: 3))
+        recent.note(env.dir.url, isDirectory: true)
+        let menu = env.app().recentItems.makeMenu()
+        #expect(menu.items.compactMap { ($0.representedObject as? URL)?.lastPathComponent } == ["6.md", "5.md", "4.md"])
+    }
+}
