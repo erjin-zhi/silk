@@ -61,7 +61,8 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         return nil
     }
 
-    private func prepare(config: String, automatic: Bool = true, selected: Bool = false) throws
+    private func prepare(config: String, automatic: Bool = true, selected: Bool = false,
+                         text: String = "前文\n原文\n后文") throws
         -> (ConfigStore, DocumentViewController, AIRewriteSheet) {
         _ = NSApplication.shared
         RewriteStream.requests.withLock { $0.removeAll() }
@@ -74,7 +75,7 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         store.reload()
         let doc = DocumentViewController(store: store)
         _ = doc.view
-        doc.open(dir.write("note.md", "前文\n原文\n后文"))
+        doc.open(dir.write("note.md", text))
         doc.setMode(.source, remember: false)
         if selected {
             let editor = try #require(textView(in: doc.view))
@@ -105,6 +106,51 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(ready())
+    }
+
+    @Test func exampleNeedsOnlyKeyInFreshConfig() throws {
+        let skeleton = try String(contentsOf: ConfigStore.resource("config-template.toml"), encoding: .utf8)
+        let (store, _, sheet) = try prepare(config: skeleton)
+        defer { close(sheet, store) }
+        #expect(!sheet.copyExampleButton.isHiddenOrHasHiddenAncestor)
+        #expect(sheet.copyExampleButton.title == "拷贝示例配置")
+        let example = AIRewriteSheet.exampleConfig
+        #expect(example.contains(#"api-key = "sk-...""#))
+        dir.write("config.toml", skeleton + "\n" + example.replacingOccurrences(of: "sk-...", with: "sk-test"))
+        store.reload()
+        #expect(store.issues.isEmpty)
+        #expect(store.config.ai.providers.count == 1)
+        #expect(store.config.ai.providers.first?.apiKey == "sk-test")
+        #expect(sheet.provider.title == "DeepSeek")
+        #expect(sheet.copyExampleButton.isHiddenOrHasHiddenAncestor)
+        #expect(sheet.primary.isEnabled && RewriteStream.count == 0)
+    }
+
+    @Test func fullScopeUsesBodyOnlyAndHasNoSegmentedControl() throws {
+        let text = "---\ntitle: 不发送\n---\n正文🌱"
+        let (store, _, sheet) = try prepare(config: "", text: text)
+        defer { close(sheet, store) }
+        #expect(sheet.scope.superview == nil)
+        #expect(sheet.fullScope.superview != nil && sheet.fullScope.stringValue == "全文 · 3 字")
+        #expect(sheet.scopeHint.stringValue == "在编辑器里选中一段，可以只改那一段")
+        #expect(sheet.scopeHint.textColor == .secondaryLabelColor)
+    }
+
+    @Test(arguments: [60_000, 60_001])
+    func selectedScopeAndLengthWarningExcludeTheHeaderFromFullBody(count: Int) throws {
+        let text = "---\ntitle: 标题\n---\n原文" + String(repeating: "字", count: count - 2)
+        let (store, _, sheet) = try prepare(config: "", selected: true, text: text)
+        defer { close(sheet, store) }
+        #expect(sheet.fullScope.superview == nil)
+        #expect(sheet.scope.segmentCount == 2 && sheet.scope.selectedSegment == 0)
+        #expect(sheet.scope.label(forSegment: 1) == "全文 \(count.formatted()) 字")
+        #expect(sheet.status.stringValue.isEmpty)
+        sheet.scope.selectedSegment = 1
+        #expect(sheet.scope.sendAction(sheet.scope.action, to: sheet.scope.target))
+        #expect(sheet.status.stringValue.contains("文档较长") == (count > 60_000))
+        sheet.scope.selectedSegment = 0
+        #expect(sheet.scope.sendAction(sheet.scope.action, to: sheet.scope.target))
+        #expect(sheet.status.stringValue.isEmpty)
     }
 
     @Test func addingModelRefreshesOpenSheetWithoutSendingDocument() async throws {

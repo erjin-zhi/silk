@@ -17,6 +17,8 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
 
     let actions, styles: PresetPicker
     let scope = NSSegmentedControl()
+    let fullScope = NSTextField(labelWithString: "")
+    let scopeHint = NSTextField(labelWithString: "在编辑器里选中一段，可以只改那一段")
     let extra = NSTextField()
     let provider = NSPopUpButton()
     let host = NSTextField(labelWithString: "")
@@ -27,6 +29,18 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
     private let scroll = NSScrollView()
     private let empty = NSStackView()
     private let longText = "文档较长，可能超出模型上下文或被截断，建议选中一部分再处理"
+    private var showLengthWarning: Bool { prompt.body.count > 60_000 }
+    static let exampleConfig = """
+    # 将下面的 sk-... 换成你的 DeepSeek API Key，保存后即可使用。
+    [[ai.provider]]
+    name = "DeepSeek"
+    protocol = "openai"
+    base-url = "https://api.deepseek.com/v1"
+    api-key = "sk-..."
+    model = "deepseek-chat"
+
+    """
+    private(set) lazy var copyExampleButton = NSButton(title: "拷贝示例配置", target: self, action: #selector(copyExample))
     private lazy var save = NSButton(title: "存为方向…", target: self, action: #selector(askName))
     private(set) lazy var primary = NSButton(title: "开始", target: self, action: #selector(primaryTapped))
     private(set) lazy var regenerate = NSButton(title: "重新生成", target: self, action: #selector(start))
@@ -70,6 +84,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         scope.target = self
         scope.action = #selector(changeScope)
         scope.setAccessibilityLabel("范围")
+        scopeHint.textColor = .secondaryLabelColor
         updateScope()
         actions.onChange = { [weak self] in self?.parametersChanged() }
         styles.onChange = { [weak self] in self?.parametersChanged() }
@@ -106,7 +121,8 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
             return row
         }
         let fields = NSStackView(views: [
-            title, row("范围", [scope]), row("方向", [actions]), row("风格", [styles]),
+            title, row("范围", selectionAvailable ? [scope] : [fullScope, scopeHint]),
+            row("方向", [actions]), row("风格", [styles]),
             row("补充", [extra, save]), row("模型", [provider, host]), status,
         ])
         fields.orientation = .vertical
@@ -128,7 +144,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         scroll.borderType = .lineBorder
         scroll.documentView = output
 
-        let note = NSTextField(wrappingLabelWithString: "还没有配置 AI 模型。在配置文件里添加 [[ai.provider]]，保存后回到这里即可。")
+        let note = NSTextField(wrappingLabelWithString: "还没有配置 AI 模型。拷贝示例，粘进配置文件、填上 Key 保存即可。")
         note.alignment = .center
         note.textColor = .secondaryLabelColor
         note.preferredMaxLayoutWidth = 440
@@ -136,7 +152,8 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         empty.alignment = .centerX
         empty.spacing = 14
         empty.addArrangedSubview(note)
-        empty.addArrangedSubview(NSButton(title: "打开配置文件", target: self, action: #selector(openConfig)))
+        let open = NSButton(title: "打开配置文件", target: self, action: #selector(openConfig))
+        empty.addArrangedSubview(NSStackView(views: [copyExampleButton, open]))
         let buttons = NSStackView(views: [display, NSView(), cancelButton, copyButton, regenerate, primary])
         for sub in [fields, scroll, comparison, empty, buttons] {
             sub.translatesAutoresizingMaskIntoConstraints = false
@@ -200,8 +217,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         models = ai.providers
         provider.removeAllItems()
         provider.addItems(withTitles: models.map(\.name))
-        if !models.isEmpty {
-            let index = models.firstIndex { $0.name == name } ?? models.firstIndex { $0.name == ai.defaultProvider } ?? 0
+        if let index = ai.providerIndex(preferred: name) {
             provider.selectItem(at: index)
         }
         actions.update(ai.actions, selected: actionName(actions.selected?.name ?? ""))
@@ -252,14 +268,17 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
     }
 
     private func updateScope() {
-        scope.segmentCount = selectionAvailable ? 2 : 1
-        if selectionAvailable {
-            let selected = document.rewriteSelectionText
-            let lines = LineDiff.split(selected).count - (selected.last?.isNewline == true ? 1 : 0)
-            scope.setLabel("选中部分 \(lines) 行", forSegment: 0)
+        guard selectionAvailable else {
+            fullScope.stringValue = "全文 · \(prompt.body.count.formatted()) 字"
+            return
         }
-        scope.setLabel("全文 \(document.text.count.formatted()) 字", forSegment: scope.segmentCount - 1)
-        scope.selectedSegment = target.selection ? 0 : scope.segmentCount - 1
+        let selected = document.rewriteSelectionText
+        let lines = LineDiff.split(selected).count - (selected.last?.isNewline == true ? 1 : 0)
+        let whole = target.selection ? AIPrompt(original: document.text, selection: false) : prompt
+        scope.segmentCount = 2
+        scope.setLabel("选中部分 \(lines) 行", forSegment: 0)
+        scope.setLabel("全文 \(whole.body.count.formatted()) 字", forSegment: 1)
+        scope.selectedSegment = target.selection ? 0 : 1
     }
 
     @objc private func changeScope() {
@@ -287,7 +306,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         truncated = false
         stale = false
         output.string = ""
-        status.stringValue = prompt.body.count > 60_000 ? longText : ""
+        status.stringValue = showLengthWarning ? longText : ""
         refresh()
     }
 
@@ -327,7 +346,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         let range = target.range
         let base = document.fileURL?.deletingLastPathComponent() ?? .homeDirectory
         let request = prompt.request(action: actions.selected, style: styles.selected, extra: extra.stringValue)
-        let warning = prompt.body.count > 60_000 ? longText + "。 " : ""
+        let warning = showLengthWarning ? longText + "。 " : ""
         status.stringValue = warning + (model.apiKey.hasPrefix("env:") ? "正在读取环境变量…" : "正在生成…")
         task = Task { [weak self, client] in
             var raw = ""
@@ -401,6 +420,12 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
     }
 
     @objc private func openConfig() { store.openConfig() }
+
+    @objc private func copyExample() {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(Self.exampleConfig, forType: .string)
+    }
 
     @objc private func askName() {
         guard let window = view.window else { return }

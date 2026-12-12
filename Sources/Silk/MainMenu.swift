@@ -127,14 +127,21 @@ enum MainMenu {
         }
     }
 
-    static func aiContextItem(config: AIConfig = ConfigStore.shared.config.ai) -> NSMenuItem {
+    static func aiContextItem(config: AIConfig = ConfigStore.shared.config.ai,
+                              defaults: UserDefaults = ConfigStore.shared.defaults) -> NSMenuItem {
         let menu = NSMenu(title: "AI 改写")
-        populateAI(menu, config: config, contextual: true)
+        populateAI(menu, config: config, contextual: true, defaults: defaults)
         return submenu(menu)
     }
 
-    static func populateAI(_ menu: NSMenu, config: AIConfig, contextual: Bool = false) {
+    static func populateAI(_ menu: NSMenu, config: AIConfig, contextual: Bool = false,
+                           defaults: UserDefaults = ConfigStore.shared.defaults) {
         menu.removeAllItems()
+        if !config.actions.isEmpty, let index = config.providerIndex(preferred: defaults.string(forKey: "aiProvider")) {
+            let header = NSMenuItem.sectionHeader(title: "点选后立即发送到 \(config.providers[index].host)")
+            header.isEnabled = false
+            menu.addItem(header)
+        }
         for action in config.actions {
             let direction = item(action.name, #selector(WorkspaceWindowController.aiQuickRewrite(_:)),
                                  id: "ai-action:\(action.name)")

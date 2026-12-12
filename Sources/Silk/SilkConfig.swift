@@ -264,6 +264,13 @@ struct AIConfig: Equatable, Sendable {
     // 也记录隐藏或校验失败的方向，避免「存为方向」追加一个会被忽略的重名段落。
     var actionNames = Set<String>()
 
+    /// 菜单的发送提示和表单使用同一份选择顺序，避免记住的模型和配置默认值指向不同站点。
+    func providerIndex(preferred name: String?) -> Int? {
+        providers.firstIndex { $0.name == name }
+            ?? providers.firstIndex { $0.name == defaultProvider }
+            ?? providers.indices.first
+    }
+
     @MainActor mutating func load(builtins: ParsedConfig, user: ParsedConfig, issues: inout [ConfigIssue]) {
         var seen = Set<String>()
         for table in user.tables where table.name == "ai.provider" && table.array {

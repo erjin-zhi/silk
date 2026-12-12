@@ -84,6 +84,49 @@ import Testing
         #expect(try Data(contentsOf: copy) == Data(contentsOf: ConfigStore.resource("default-config.toml")))
     }
 
+    @Test(arguments: [false, true])
+    func 启动时配置目录不存在_首次保存模型和后续原子替换均自动生效(先创建骨架: Bool) async throws {
+        // 手动建目录这一组同时覆盖 /private/tmp 在文件创建前后的路径规范化差异。
+        let parent = 先创建骨架 ? FileManager.default.temporaryDirectory : URL(filePath: "/private/tmp")
+        let dir = parent.appending(component: "silk-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let root = dir.appending(path: ".config/silk")
+        let store = ConfigStore(root: root)
+        store.start()
+        defer { store.stop() }
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(store.config.ai.providers.isEmpty)
+
+        @MainActor final class Receipt { var model: String? }
+        let receipt = Receipt()
+        let center = NotificationCenter.default
+        let observer = center.addObserver(forName: .silkConfigDidChange, object: store, queue: .main) { _ in
+            MainActor.assumeIsolated { receipt.model = store.config.ai.providers.first?.model }
+        }
+        defer { center.removeObserver(observer) }
+
+        if 先创建骨架 {
+            try store.ensureConfig()
+        } else {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        for model in ["first", "second"] {
+            let config = """
+            [[ai.provider]]
+            name = "测试模型"
+            protocol = "openai"
+            base-url = "http://localhost:11434/v1"
+            model = "\(model)"
+            """
+            try config.write(to: store.url, atomically: 先创建骨架 || model == "second", encoding: .utf8)
+            for _ in 0..<80 where receipt.model != model { try await Task.sleep(for: .milliseconds(50)) }
+            try #require(receipt.model == model)
+            #expect(store.config.ai.providers.map(\.model) == [model])
+            #expect(store.issues.isEmpty)
+        }
+    }
+
     @Test func 原子替换文件后收到配置通知() async throws {
         let dir = TempDir()
         dir.write("config.toml", "mode = 'read'")

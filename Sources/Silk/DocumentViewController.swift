@@ -581,8 +581,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         guard mode != .source, canEditDocument else { return }
         if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
         if canRewrite, onPreviewRewrite != nil {
-            let ai = MainMenu.aiContextItem(config: store.config.ai)
-            for item in ai.submenu?.items ?? [] where !item.isSeparatorItem {
+            let ai = MainMenu.aiContextItem(config: store.config.ai, defaults: store.defaults)
+            for item in ai.submenu?.items ?? [] where item.action != nil {
                 item.target = self
                 item.action = #selector(rewriteFromPreview(_:))
             }

@@ -94,7 +94,7 @@ enum DebugHooks {
         case "key":
             // 按一次菜单快捷键：{"action": "key", "chars": "2", "flags": "cmd"}，flags 可含 cmd ctrl opt shift。
             // 调试实例一般不在前台、没有主窗口，所以自己找到菜单项，从这个窗口的第一响应者开始发。
-            guard let chars = info["chars"], let window else { return }
+            guard let chars = info["chars"] else { return }
             var flags: NSEvent.ModifierFlags = []
             let names = (info["flags"] ?? "cmd").split(separator: " ")
             if names.contains("cmd") { flags.insert(.command) }
@@ -115,10 +115,11 @@ enum DebugHooks {
                 return
             }
             // 调试实例不是活跃应用时第一响应者常常不是编辑器，格式命令直接交给编辑器。
-            let editor = findEditor(in: window.contentView)?.textView
-            if let editor, editor.responds(to: action) { window.makeFirstResponder(editor) }
-            let done = window.firstResponder?.tryToPerform(action, with: item) == true
+            let editor = findEditor(in: window?.contentView)?.textView
+            if let editor, editor.responds(to: action) { window?.makeFirstResponder(editor) }
+            let done = window?.firstResponder?.tryToPerform(action, with: item) == true
                 || controller?.tryToPerform(action, with: item) == true
+                || NSApp.sendAction(action, to: nil, from: item)
             log("快捷键 \(chars)（\(item.title)）：\(done ? "已处理" : "没人接")")
         case "sidebarSnapshot":
             guard let path = info["path"], let outline = findOutline(in: window?.contentView),

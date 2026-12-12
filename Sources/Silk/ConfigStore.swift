@@ -164,8 +164,30 @@ final class ConfigStore: NSObject {
     isolated deinit { stop() }
 
     private func watch(_ files: Set<URL>) {
-        watchedPaths = Set(files.map { $0.standardizedFileURL.path })
-        let directories = Set(files.map { $0.deletingLastPathComponent().standardizedFileURL.path })
+        watchedPaths.removeAll()
+        var directories = Set<String>()
+        for file in files {
+            watchedPaths.insert(file.standardized.path)
+            var components = [file.lastPathComponent]
+            // FSEvents 无法监视尚未创建的目录。先从最近的上级目录接收事件，
+            // 连同缺失的中间目录一起关注，整目录移入时也能重读并缩小监视范围。
+            var directory = file.deletingLastPathComponent().standardized
+            while directory.path != "/" {
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+                   isDirectory.boolValue { break }
+                components.append(directory.lastPathComponent)
+                directory.deleteLastPathComponent()
+            }
+            // 只规范化已存在的父目录。对不存在的整条路径调用 standardizedFileURL，
+            // macOS 会在文件创建前后分别给出 /private/tmp 和 /tmp，导致第一次保存匹配不上。
+            var path = directory.resolvingSymlinksInPath().standardizedFileURL
+            directories.insert(path.path)
+            for component in components.reversed() {
+                path.append(component: component)
+                watchedPaths.insert(path.path)
+            }
+        }
         for path in Set(watchers.keys).subtracting(directories) { watchers.removeValue(forKey: path)?.stop() }
         for path in directories where watchers[path] == nil {
             watchers[path] = DirectoryWatcher(url: URL(filePath: path)) { [weak self] paths, _ in

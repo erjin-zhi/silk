@@ -4,6 +4,34 @@ import Testing
 
 @MainActor
 @Suite struct AIMenuTests {
+    @Test func 快捷方向提示实际目标主机且标题不可点() throws {
+        _ = NSApplication.shared
+        let suite = "silk-menu-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let menu = NSMenu()
+        var config = AIConfig()
+        config.actions = [AIPreset(name: "润色", prompt: "保留原意")]
+        MainMenu.populateAI(menu, config: config, defaults: defaults)
+        #expect(menu.items.first?.title == "润色")
+        config.providers = [
+            AIProvider(name: "甲", kind: .openai, baseURL: "https://a.example/v1", model: "a"),
+            AIProvider(name: "乙", kind: .openai, baseURL: "https://b.example/v1", model: "b"),
+        ]
+        config.defaultProvider = "乙"
+        for (preferred, host) in [("已删除", "b.example"), ("甲", "a.example")] {
+            defaults.set(preferred, forKey: "aiProvider")
+            MainMenu.populateAI(menu, config: config, defaults: defaults)
+            let context = try #require(MainMenu.aiContextItem(config: config, defaults: defaults).submenu)
+            for target in [menu, context] {
+                let title = try #require(target.items.first)
+                #expect(title.title == "点选后立即发送到 \(host)")
+                #expect(title.isSectionHeader && !title.isEnabled && title.action == nil)
+                #expect(target.items[1].title == "润色")
+            }
+        }
+    }
+
     @Test func 菜单位置与完整入口() throws {
         _ = NSApplication.shared
         let menu = MainMenu.make(recentMenu: NSMenu())
