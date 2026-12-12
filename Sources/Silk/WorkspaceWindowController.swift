@@ -113,8 +113,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         docView.onDirtyChange = { [weak self] dirty in self?.window?.isDocumentEdited = dirty }
         docView.onModeChange = { [weak self] mode in self?.updateModeControl(mode) }
         docView.onOpenLink = { [weak self] url, wiki in self?.openLink(url, wiki: wiki) }
-        docView.onPreviewRewrite = { [weak self] context, direction in
-            self?.presentRewrite(direction: direction, automatic: direction != nil, previewContext: context)
+        docView.onPreviewRewrite = { [weak self] context in
+            self?.presentRewrite(previewContext: context)
         }
         docView.onCompare = { [weak self] in self?.compareWithDisk(nil) }
 
@@ -401,25 +401,39 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         NSAlert(error: error).beginSheetModal(for: window)
     }
 
-    // MARK: - AI 整理与改写
+    // MARK: - AI 改写
 
     @objc func aiRewrite(_ sender: Any?) {
         presentRewrite()
     }
 
-    @objc func aiQuickRewrite(_ sender: NSMenuItem) {
-        guard let direction = sender.representedObject as? String,
-              ConfigStore.shared.config.ai.actions.contains(where: { $0.name == direction }) else { return }
-        presentRewrite(direction: direction, automatic: true)
+    private(set) weak var rewritePopover: NSPopover?
+
+    /// 弹出框总是以锚点为中心。把锚点从选区末尾往右拉到和小窗一样宽，小窗的左边就落在选区末尾附近，
+    /// 整体在选区的右下方。右边放不下时往左挪，不会超出可见区域。
+    static func lowerRight(of point: NSRect, in visible: NSRect) -> NSRect {
+        let width = min(AIRewritePopover.width, visible.width)
+        let x = min(max(point.maxX - 24, visible.minX), visible.maxX - width)
+        return NSRect(x: x, y: point.minY, width: width, height: point.height)
     }
 
-    func presentRewrite(direction: String? = nil, style: String? = nil, automatic: Bool = false,
-                        previewContext: PreviewContext? = nil) {
-        guard let window, window.attachedSheet == nil, let presenter = window.contentViewController,
+    func presentRewrite(instruction: String = "", previewContext: PreviewContext? = nil) {
+        guard let window, window.attachedSheet == nil, rewritePopover == nil,
               let target = docView.beginRewrite(previewContext: previewContext) else { return }
-        let sheet = AIRewriteSheet(document: docView, target: target, direction: direction,
-                                   style: style, automatic: automatic)
-        presenter.presentAsSheet(sheet)
+        let content = AIRewritePopover(document: docView, target: target, instruction: instruction)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = content
+        popover.delegate = content
+        content.presentingPopover = popover
+        rewritePopover = popover
+        content.onClose = { [weak self, weak popover] in
+            if self?.rewritePopover === popover { self?.rewritePopover = nil }
+        }
+        let anchor = docView.rewriteAnchor(previewContext: previewContext)
+        popover.show(relativeTo: Self.lowerRight(of: anchor.rect, in: anchor.view.visibleRect),
+                     of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
     }
 
     // MARK: - 与磁盘版本比较
@@ -496,8 +510,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         case #selector(revealInFinder(_:)): return !isDraft
         case #selector(printDocument(_:)), #selector(exportHTML(_:)): return docView.fileURL != nil
         case #selector(exportImage(_:)), #selector(exportPDF(_:)): return canPreviewExport
-        case #selector(aiRewrite(_:)), #selector(aiQuickRewrite(_:)):
-            return window?.attachedSheet == nil && docView.canRewrite
+        case #selector(aiRewrite(_:)):
+            return window?.attachedSheet == nil && rewritePopover == nil && docView.canRewrite
         case #selector(compareWithDisk(_:)): return !isDraft && docView.fileURL != nil
         case #selector(findInFolder(_:)): return !isDraft
         case #selector(editorFontBigger(_:)):

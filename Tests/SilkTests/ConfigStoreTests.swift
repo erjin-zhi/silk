@@ -289,12 +289,6 @@ extension ConfigStoreTests {
         let ai = """
         [ai]
         default-provider = "演示"
-        [[ai.action]]
-        name = "提炼结论"
-        prompt = "只列结论。"
-        [[ai.style]]
-        name = "周报"
-        prompt = "按项目分段。"
         """
         let secrets = """
         [[ai.provider]]
@@ -318,8 +312,7 @@ extension ConfigStoreTests {
         #expect(store.issues.isEmpty)
         #expect(store.config == inline)
         #expect(store.config.templates.last?.name == "部门周报")
-        #expect(store.config.ai.actions.last?.name == "提炼结论")
-        #expect(store.config.ai.styles.last?.name == "周报")
+        #expect(store.config.ai.defaultProvider == "演示")
         #expect(store.config.ai.providers.first?.name == "演示")
 
         dir.write("templates/sub.toml", "mode = 'source'")

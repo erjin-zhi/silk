@@ -7,7 +7,8 @@ import WebKit
 ///   通知名 com.erjinzhi.silk.debug，userInfo：
 ///   {"action": "snapshot", "path": "/tmp/a.png"}
 ///   {"action": "open", "path": "/some/file.md"}
-///   {"action": "aiRewrite", "direction": "润色", "style": "公众号"}    只预选，不发请求
+///   {"action": "aiRewrite", "instruction": "润色一下"}    弹出改写小窗并填好要求，不发请求
+///   {"action": "select", "text": "第二件事"}    在编辑器里选中第一处匹配的文字
 ///   {"action": "mode", "mode": "split"}
 ///   {"action": "previewScroll", "y": "1200"}  模拟用户滚预览
 ///   {"action": "editorScroll", "y": "800"}    模拟用户滚编辑器
@@ -64,7 +65,16 @@ enum DebugHooks {
         case "open":
             if let path = info["path"] { (NSApp.delegate as? AppDelegate)?.open(URL(fileURLWithPath: path)) }
         case "aiRewrite":
-            controller?.presentRewrite(direction: info["direction"], style: info["style"])
+            controller?.presentRewrite(instruction: info["instruction"] ?? "")
+        case "select":
+            if let text = info["text"], let tv = findEditor(in: window?.contentView)?.textView {
+                let range = (tv.string as NSString).range(of: text)
+                if range.location != NSNotFound {
+                    window?.makeFirstResponder(tv)
+                    tv.setSelectedRange(range)
+                    tv.scrollRangeToVisible(range)
+                }
+            }
         case "mode":
             switch info["mode"] {
             case "read": controller?.showReadMode(nil)
@@ -109,11 +119,6 @@ enum DebugHooks {
                 return nil
             }
             guard let item = find(NSApp.mainMenu), let action = item.action else { return log("快捷键 \(chars)：没对上") }
-            // 调试通知也能模拟方向快捷键，不能据此把文档发送给模型。
-            if action == #selector(WorkspaceWindowController.aiQuickRewrite(_:)) {
-                controller?.presentRewrite(direction: item.representedObject as? String)
-                return
-            }
             // 调试实例不是活跃应用时第一响应者常常不是编辑器，格式命令直接交给编辑器。
             let editor = findEditor(in: window?.contentView)?.textView
             if let editor, editor.responds(to: action) { window?.makeFirstResponder(editor) }
@@ -260,6 +265,7 @@ enum DebugHooks {
             guard let path = info["path"] else { return }
             let target = switch info["which"] {
             case "sheet": window?.attachedSheet
+            case "popover": (controller?.rewritePopover?.contentViewController?.view.window)
             case "about": AboutWindowController.shared.window
             // 最前面的非工作区窗口，比如 Sparkle 的更新窗口。
             case "front": NSApp.orderedWindows.first { $0.isVisible && !($0.windowController is WorkspaceWindowController) }
@@ -395,6 +401,16 @@ enum DebugHooks {
         var overlays: [(NSImage, NSRect)] = []
         if let web = findWebView(in: window.contentView), let image = try? await web.takeSnapshot(configuration: nil) {
             overlays.append((image, web.convert(web.bounds, to: frameView)))
+        }
+        // AI 改写小窗等弹出层是子窗口，也画上去。
+        for child in window.childWindows ?? [] where child.isVisible {
+            guard let view = child.contentView?.superview ?? child.contentView,
+                  let childRep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: childRep)
+            let childImage = NSImage(size: view.bounds.size)
+            childImage.addRepresentation(childRep)
+            let frame = child.frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+            overlays.append((childImage, frame))
         }
         let image = NSImage(size: bounds.size)
         image.lockFocusFlipped(false)

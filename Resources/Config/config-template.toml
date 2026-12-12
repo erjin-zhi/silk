@@ -1,6 +1,6 @@
 # Silk 配置文件
 # 保存后自动生效，也可以在 Silk 里按 ⇧⌘, 重新载入。
-# 所有配置项、默认值，以及内置的图片模板、AI 方向和风格：菜单「Silk → 查看默认配置」。
+# 所有配置项、默认值，以及内置的图片模板：菜单「Silk → 查看默认配置」。
 # 这个文件里会有 API Key，不要放进 Git 仓库或公开同步的文件夹。
 # 想分享或放进 Git：把 [[ai.provider]] 挪到另一个文件，这里只留一行引用：
 # config-file = ["secrets.toml"]
@@ -19,10 +19,3 @@
 # base-url = "https://api.deepseek.com/v1"
 # api-key = "sk-..."              # 或 "env:DEEPSEEK_API_KEY"，从环境变量读
 # model = "deepseek-chat"
-
-# 自己的写作方向（风格用 [[ai.style]]，写法相同）
-# [[ai.action]]
-# name = "会议纪要"
-# prompt = """
-# 整理成会议纪要：议题、结论、待办（负责人、截止时间）。
-# """

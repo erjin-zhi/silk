@@ -16,7 +16,7 @@ import Testing
         config.ai = AIConfig()
         #expect(config == SilkConfig())
         #expect(config.pdfExport.template.isEmpty && config.pdfExport.page == "long")
-        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 18)
+        #expect(builtin.tables.filter { !$0.array }.reduce(0) { $0 + $1.fields.count } == 16)
     }
 
     @Test func PDF模板按引用合并后的可用列表校验() {

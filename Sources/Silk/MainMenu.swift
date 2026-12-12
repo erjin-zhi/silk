@@ -8,10 +8,7 @@ enum MainMenu {
         main.addItem(submenu(fileMenu(recentMenu: recentMenu)))
         main.addItem(submenu(editMenu()))
         main.addItem(submenu(formatMenu()))
-        let ai = NSMenu(title: "AI")
-        ai.delegate = aiDelegate
-        aiDelegate.menuNeedsUpdate(ai)
-        main.addItem(submenu(ai))
+        main.addItem(submenu(aiMenu()))
         main.addItem(submenu(viewMenu()))
         main.addItem(submenu(windowMenu()))
         return main
@@ -112,51 +109,17 @@ enum MainMenu {
         return menu
     }
 
-    private final class AIMenuDelegate: NSObject, NSMenuDelegate {
-        func menuNeedsUpdate(_ menu: NSMenu) {
-            MainMenu.populateAI(menu, config: ConfigStore.shared.config.ai)
-        }
+    private static func aiMenu() -> NSMenu {
+        let menu = NSMenu(title: "AI")
+        menu.addItem(aiRewriteItem())
+        menu.addItem(.separator())
+        menu.addItem(item("打开配置文件", #selector(AppDelegate.openConfig(_:)), ",", id: "open-config"))
+        return menu
     }
 
-    private static let aiDelegate = AIMenuDelegate()
-
-    /// 保存配置后立即更新快捷键，用户无需先展开菜单。
-    static func refreshAI() {
-        if let menu = NSApp.mainMenu?.item(withTitle: "AI")?.submenu {
-            aiDelegate.menuNeedsUpdate(menu)
-        }
-    }
-
-    static func aiContextItem(config: AIConfig = ConfigStore.shared.config.ai,
-                              defaults: UserDefaults = ConfigStore.shared.defaults) -> NSMenuItem {
-        let menu = NSMenu(title: "AI 改写")
-        populateAI(menu, config: config, contextual: true, defaults: defaults)
-        return submenu(menu)
-    }
-
-    static func populateAI(_ menu: NSMenu, config: AIConfig, contextual: Bool = false,
-                           defaults: UserDefaults = ConfigStore.shared.defaults) {
-        menu.removeAllItems()
-        if !config.actions.isEmpty, let index = config.providerIndex(preferred: defaults.string(forKey: "aiProvider")) {
-            let header = NSMenuItem.sectionHeader(title: "点选后立即发送到 \(config.providers[index].host)")
-            header.isEnabled = false
-            menu.addItem(header)
-        }
-        for action in config.actions {
-            let direction = item(action.name, #selector(WorkspaceWindowController.aiQuickRewrite(_:)),
-                                 id: "ai-action:\(action.name)")
-            direction.representedObject = action.name
-            direction.toolTip = action.hint.isEmpty ? nil : action.hint
-            config.bindings[action.name]?.apply(to: direction)
-            menu.addItem(direction)
-        }
-        if !config.actions.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(item("整理与改写…", #selector(WorkspaceWindowController.aiRewrite(_:)),
-                          "a", [.control, .command], id: "ai-rewrite"))
-        if !contextual {
-            menu.addItem(.separator())
-            menu.addItem(item("打开配置文件", #selector(AppDelegate.openConfig(_:)), ",", id: "open-config"))
-        }
+    /// 菜单栏和右键菜单共用。选中一段就只改那一段，没有选区就改全文。
+    static func aiRewriteItem() -> NSMenuItem {
+        item("AI 改写…", #selector(WorkspaceWindowController.aiRewrite(_:)), "a", [.control, .command], id: "ai-rewrite")
     }
 
     private static func viewMenu() -> NSMenu {

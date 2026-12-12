@@ -87,8 +87,9 @@ struct SilkConfig: Equatable, Sendable {
                 config.pdfExport.page = reader.string("page", choices: ["long", "a4"]) ?? config.pdfExport.page
             case ("ai", false):
                 config.ai.defaultProvider = reader.string("default-provider") ?? config.ai.defaultProvider
-                config.ai.builtinActions = reader.bool("builtin-actions") ?? config.ai.builtinActions
-                config.ai.builtinStyles = reader.bool("builtin-styles") ?? config.ai.builtinStyles
+                // 旧版的方向和风格预设已经去掉，留在配置里的相关设置直接忽略，不算问题。
+                _ = reader.value("builtin-actions")
+                _ = reader.value("builtin-styles")
             case ("image-template", true), ("ai.provider", true), ("ai.action", true), ("ai.style", true): continue
             case ("keybind", false):
                 issues.append(table.location.issue("[keybind] 将在之后的版本支持，目前已忽略"))
@@ -107,7 +108,7 @@ struct SilkConfig: Equatable, Sendable {
             issues.append(pdfTemplateLocation.issue("找不到 [pdf-export] template 指定的模板，已改用「标准」"))
             config.pdfExport.template = PDFExportConfig.standardTemplate
         }
-        config.ai.load(builtins: builtins, user: user, issues: &issues)
+        config.ai.load(user: user, issues: &issues)
         return config
     }
 }
@@ -254,35 +255,9 @@ struct AIProvider: Equatable, Sendable {
     var host: String { AIClient.endpoint(baseURL, protocol: kind)?.host ?? "" }
 }
 
-struct AIPreset: Equatable, Sendable {
-    var name: String
-    var prompt: String
-    var hint = ""
-    var keybind: String?
-    var keyLocation: ConfigLocation?
-
-    static func decode(_ name: String, _ reader: ConfigReader) -> AIPreset {
-        let prompt = reader.required("prompt")
-        if prompt.utf8.count > 64 * 1024 { reader.problem("prompt", "prompt 不能超过 64 KiB") }
-        var preset = AIPreset(name: name, prompt: prompt, hint: reader.string("hint") ?? "")
-        if reader.table.name == "ai.action" {
-            preset.keybind = reader.string("keybind")
-            preset.keyLocation = reader.table.fields["keybind"]?.location
-        }
-        return preset
-    }
-}
-
 struct AIConfig: Equatable, Sendable {
     var defaultProvider = ""
-    var builtinActions = true
-    var builtinStyles = true
     var providers: [AIProvider] = []
-    var actions: [AIPreset] = []
-    var styles: [AIPreset] = []
-    var bindings: [String: Keybind] = [:]
-    // 也记录隐藏或校验失败的方向，避免「存为方向」追加一个会被忽略的重名段落。
-    var actionNames = Set<String>()
 
     /// 菜单的发送提示和表单使用同一份选择顺序，避免记住的模型和配置默认值指向不同站点。
     func providerIndex(preferred name: String?) -> Int? {
@@ -291,7 +266,7 @@ struct AIConfig: Equatable, Sendable {
             ?? providers.indices.first
     }
 
-    @MainActor mutating func load(builtins: ParsedConfig, user: ParsedConfig, issues: inout [ConfigIssue]) {
+    mutating func load(user: ParsedConfig, issues: inout [ConfigIssue]) {
         var seen = Set<String>()
         for table in user.tables where table.name == "ai.provider" && table.array {
             let reader = ConfigReader(table)
@@ -336,16 +311,5 @@ struct AIConfig: Equatable, Sendable {
             }
             defaultProvider = providers.first?.name ?? ""
         }
-        actions = SilkConfig.merge("ai.action", builtins: builtinActions ? builtins : ParsedConfig(),
-                                   user: user, issues: &issues, decode: AIPreset.decode)
-        styles = SilkConfig.merge("ai.style", builtins: builtinStyles ? builtins : ParsedConfig(),
-                                  user: user, issues: &issues, decode: AIPreset.decode)
-        for table in (builtinActions ? builtins.tables : []) + user.tables where table.name == "ai.action" {
-            if case .string(let name) = table.fields["name"]?.value { actionNames.insert(name) }
-        }
-        bindings = Keybind.resolve(actions.compactMap { preset in
-            guard let key = preset.keybind, let location = preset.keyLocation else { return nil }
-            return (preset.name, key, location)
-        }, in: NSApp?.mainMenu, issues: &issues)
     }
 }

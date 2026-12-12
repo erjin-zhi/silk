@@ -19,7 +19,7 @@
 - **文件夹浏览**：侧栏展示 Markdown 文件及修改时间，快速打开支持按文件路径模糊查找。
 - **最近打开**：点工具栏右上角的时钟，或选「文件 → 最近打开」，默认保留最近的 5 个文件夹和 10 个文件，数量可调。名称下方显示所在路径，方便区分同名项目。记录在退出后保留，点「清空记录」可清除历史，已打开的窗口不受影响。
 - **文件夹全文搜索**：`⇧⌘F` 在整个文件夹的 Markdown 里搜索文字（不分大小写），列出每处命中所在的行；打开结果会滚到那一行并闪烁提示，对照和源码模式下同时选中命中的文字，之后在源码里按 `⌘G` 可以继续查找。
-- **AI 整理与改写**：选中一段或处理全文，叠加写作风格和补充要求，生成后先看差异，再决定是否替换。支持 OpenAI 和 Anthropic 兼容接口，需[自行配置模型](#ai-整理与改写)。
+- **AI 改写**：选中一段（或不选，处理全文），右键「AI 改写…」，直接写想怎么改，生成后先看差异，再决定是否替换。支持 OpenAI 和 Anthropic 兼容接口，需[自行配置模型](#ai-改写)。
 - **导出图片**：在「文件 → 导出 → 图片…」里预览整篇长图，可选雾蓝、专业汇报、新途径·汇报、新途径·卡片、新途径·通知、暖笺、素白，保存为 PNG、JPEG 或直接拷贝。通过「模板库」可拷贝当前模板配置、打开配置文件、重新载入配置。详见[模板预览和配置](Templates/README.md)。
 - **导出 PDF / HTML** 可先预览整页或 A4 分页的 PDF，也可保存独立的 HTML 文件，内嵌样式、公式字体和本地图片。导出和打印都使用浅色主题，折叠内容展开，图表全部画好。
 - **与磁盘原文比较**：「文件 → 与磁盘版本比较…」左右展示磁盘版本和当前编辑内容的排版效果，支持切换到「源码差异」。外部修改引起冲突时，提示条上也有「比较…」。看完可以直接选择存储自己的修改或载入磁盘版本。
@@ -79,7 +79,7 @@
 | 显示或隐藏侧栏 | `⌃⌘S` |
 | 源码查找 / 查找并替换 | `⌘F` / `⌥⌘F` |
 | 在文件夹中搜索 | `⇧⌘F` |
-| AI 整理与改写，先选参数 | `⌃⌘A` |
+| AI 改写 | `⌃⌘A` |
 | 整理排版 / 润色 / 精简 / 扩写 / 提炼要点，立即生成 | `⌃⌥1`–`⌃⌥5` |
 | 导出 PDF | `⇧⌘E` |
 | 导出图片 | `⌥⌘E` |
@@ -187,7 +187,7 @@ enabled = false
 
 ### 拆分文件与 API Key
 
-用顶层的 `config-file` 就能把模板、写作方向与风格、模型与 Key 分开存放。下面四个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
+用顶层的 `config-file` 就能把模板、模型与 Key 分开存放。下面四个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
 
 ```toml
 # ~/.config/silk/config.toml
@@ -239,15 +239,13 @@ api-key = "env:DEEPSEEK_API_KEY"
 
 模型的 Key 也可写成 `api-key = "env:DEEPSEEK_API_KEY"`。变量名用英文字母或下划线开头，后面可加数字，不写 `$`。从程序坞或 Finder 启动时，应用通常拿不到 `~/.zshrc` 里 `export` 的变量。Silk 在发请求前先查进程环境，找不到时再用登录 shell 查询，最多等 5 秒。查询成功后会缓存，修改变量后按 `⇧⌘,` 清除缓存。
 
-### AI 整理与改写
+### AI 改写
 
-Silk 不预设模型和账号。按 `⌘,` 打开配置文件，添加一段 `[[ai.provider]]`。下面的示例使用环境变量 `DEEPSEEK_API_KEY`，还添加了一个「会议纪要」方向和一个「项目周报」风格。请把服务地址、模型名和 Key 换成自己能用的值。如果已有 `[ai]`，将设置写进原来的表即可。
+Silk 不预设模型和账号。按 `⌘,` 打开配置文件，添加一段 `[[ai.provider]]`。下面的示例使用环境变量 `DEEPSEEK_API_KEY`。请把服务地址、模型名和 Key 换成自己能用的值。如果已有 `[ai]`，将设置写进原来的表即可。
 
 ```toml
 [ai]
 default-provider = "DeepSeek"
-builtin-actions = true
-builtin-styles = true
 
 [[ai.provider]]
 name = "DeepSeek"
@@ -258,55 +256,36 @@ model = "deepseek-chat"
 max-tokens = 16000
 timeout = 180
 
-[[ai.action]]
-name = "会议纪要"
-hint = "分清已决定的事项和还要讨论的问题"
-keybind = "ctrl+opt+9"
-prompt = """
-按议题整理会议纪要，分别列出结论、待办和未决问题。
-只在原文明确提到时写出负责人和截止时间。
-"""
-
-[[ai.style]]
-name = "项目周报"
-hint = "先说进度，再列风险"
-prompt = "每个项目用一个小标题，首句概括进度。风险和待协调事项分行列出。"
 ```
 
-保存配置后，已打开的表单会刷新模型列表。查看「Silk → 查看默认配置」末尾的注释，可找到 Claude、通义千问、Ollama、LM Studio 等服务的示例。
+保存配置后，已打开的小窗会刷新模型列表。查看「Silk → 查看默认配置」末尾的注释，可找到 Claude、通义千问、Ollama、LM Studio 等服务的示例。
 
-**在阅读页改写。** 在阅读页或对照模式的预览侧选中文字，右键选择「AI 改写 → 整理与改写…」。表单默认处理选区，也可以切换到全文。没有选区时默认处理全文。遇到跨越复杂格式、无法准确对应源码的选区，Silk 会提示重新选择，不会发送内容。
+**怎么用。** 在编辑器或预览里选中一段，右键选「AI 改写…」（或按 `⌃⌘A`），选区旁边会弹出一个小窗，顶部引用你选中的文字。在输入框里直接写想怎么改，例如「润色一下，口语化一点」「精简到 300 字以内」，回车开始。没有选区时处理全文，有选区时也可以在小窗里切到「全文」。最近用过的要求记在输入框的下拉里。小窗里会显示「发送到」的主机名。
 
-**先选参数再生成。** 在编辑器里选中一段，按 `⌃⌘A` 打开「AI → 整理与改写…」。阅读模式下直接按这个快捷键会处理全文。选择方向和风格，按需添加补充要求。再点一次已选方向可取消选择，只按补充要求改写。核对「将发送到」显示的主机名后点「开始」。
+生成完在小窗里直接看对比（删掉的标红，新增的标绿），也可以切到「结果」看改写后的全文。再按一次回车替换，改一下要求再回车就重新生成。生成中或已有结果时点到别处不会关掉小窗，按 Esc 或「取消」关闭。
 
-**直接生成。** 点「AI」菜单里的方向、编辑器或预览右键菜单里的「AI 改写」方向，或按该方向的快捷键，都会立刻按当前范围发送请求。表单会沿用上次选择的风格和模型。
+在预览里遇到跨越复杂格式、无法准确对应源码的选区，Silk 会提示重新选择，不会发送内容。
 
 每次请求只发送本次编辑要求和对应范围的内容，不附带历史对话。处理全文时，开头的 YAML 或 TOML 文件头留在本机，生成后原样拼回。处理选区时会发送选中的全部文字，包括选中的文件头。
 
-生成时可点「停止」，或按 Esc 取消并关闭表单。生成后默认显示「排版对比」，左边是改写前，右边是改写后。两侧按段落对齐，红绿底色标出变化，右上角的箭头可以逐处跳转。选区改写也会放回全文预览，上下文只用于本机排版。对比页支持本地图片，不加载远程图片。切换到「结果」可单独看改写后的全文，用「源码差异」核对链接地址等细节。
+生成时可点「停止」，或按 Esc 取消并关闭小窗。
 
-可以拷贝结果、调整参数后重新生成，或点「替换」写回，写回后按一次 `⌘Z` 即可撤销。正文超过 60,000 字符时会提示分段处理。输出被截断或原文已变化时，仍可拷贝结果，不能直接替换。
+可以拷贝结果、改一下要求后回车重新生成，或点「替换」写回，写回后按一次 `⌘Z` 即可撤销。正文超过 60,000 字符时会提示分段处理。输出被截断或原文已变化时，仍可拷贝结果，不能直接替换。
 
 #### AI 配置项
 
 | 所在位置 | 键 | 用法 |
 | --- | --- | --- |
 | `[ai]` | `default-provider` | 填模型的 `name`，留空或找不到时选第一个。上次用过的模型仍可用时优先沿用 |
-| `[ai]` | `builtin-actions` / `builtin-styles` | 默认均为 `true`。设为 `false` 可分别关闭内置方向或内置风格 |
-| `[[ai.provider]]` | `name` / `model` | 必填。前者是表单里的唯一名称，后者是发给服务商的模型名或接入点 ID |
+| `[[ai.provider]]` | `name` / `model` | 必填。前者是小窗里的唯一名称，后者是发给服务商的模型名或接入点 ID |
 | `[[ai.provider]]` | `protocol` | 必填。`openai` 使用 Chat Completions，`anthropic` 使用 Messages。服务需支持流式输出 |
 | `[[ai.provider]]` | `base-url` | 必填。使用 HTTPS，仅 `localhost`、`127.0.0.1`、`::1` 允许 HTTP。Silk 会按协议补齐 `/chat/completions` 或 `/v1/messages` |
 | `[[ai.provider]]` | `api-key` | 直接填写 Key 或使用 `env:变量名`，本机模型不需要时可省略 |
 | `[[ai.provider]]` | `max-tokens` | 输出上限，256–200000 的整数，默认 16000 |
 | `[[ai.provider]]` | `timeout` | 超时秒数，10–1800 的整数，默认 180 |
 | `[[ai.provider]]` | `temperature` | 0–2，省略时不发送。`anthropic` 协议下会提示并忽略 |
-| `[[ai.action]]` / `[[ai.style]]` | `name` / `prompt` | 新增方向或风格时必填，名称在同类中唯一，提示词最多 64 KiB |
-| `[[ai.action]]` / `[[ai.style]]` | `hint` / `enabled` | 鼠标悬停说明可省略。`enabled` 默认为 `true`，设为 `false` 时隐藏 |
-| `[[ai.action]]` | `keybind` | 可选，保存后立即更新菜单快捷键 |
 
-内置方向有整理排版、润色、精简、扩写、提炼要点，内置风格有公众号、小红书、正式汇报、口语化。两者沿用[图片模板的合并规则](#修改图片模板)，可按名称只改一个字段。模型没有内置项，重名时保留第一项。常用的补充要求可在表单里点「存为方向…」，填写新名字后会在主配置文件末尾追加一段 `[[ai.action]]`，保留原有内容。
-
-方向快捷键用 `+` 连接，至少包含 `cmd`、`ctrl`、`opt`（或 `alt`）中的一个，还可加 `shift`。最后写单个英文字母、数字、`f1`–`f12`，或 `comma`、`period`、`equal`、`minus`、`slash`。与菜单项或排在前面的方向冲突时，Silk 会提示被谁占用，仍可在菜单中点选方向。
+模型没有内置项，重名时保留第一项。旧版配置里的 `[[ai.action]]`、`[[ai.style]]` 和 `builtin-actions`、`builtin-styles` 已不再使用，留着也不会报错。
 
 ## 开发
 
@@ -381,11 +360,12 @@ swift scripts/debug.swift action=export format=pdf template=专业汇报 page=a4
 swift scripts/debug.swift action=export format=pdf path=/tmp/silk-standard.pdf
 ```
 
-打开一篇有正文的文档后，可用下面的命令预选 AI 方向和风格。调试指令只打开表单，不发送请求。
+打开一篇有正文的文档后，可用下面的命令选中一段文字，再弹出 AI 改写小窗并填好要求。调试指令只打开小窗，不发送请求。
 
 ```bash
-swift scripts/debug.swift action=aiRewrite direction=润色 style=公众号
-swift scripts/debug.swift action=windowSnapshot which=sheet path=/tmp/silk-ai.png
+swift scripts/debug.swift action=select text=第二段开头
+swift scripts/debug.swift action=aiRewrite instruction=润色一下
+swift scripts/debug.swift action=snapshot path=/tmp/silk-ai.png
 ```
 
 调试接口还支持 `action=search query=…`（可加 `pick=N` 直接打开第 N 处结果）、`action=export format=pdf|html|png|jpeg path=…`（图片可加 `template=模板名`，默认 `雾蓝`）、`action=compare`、`action=about`、`action=checkForUpdates`（可加 `background=1 autoDownload=1` 在后台下载、退出时安装），以及用 `action=windowSnapshot which=sheet|panel|about|front path=…` 截取表单、浮动面板、关于窗口或 Sparkle 的更新窗口等最前面的其他窗口。
@@ -411,7 +391,7 @@ qlmanage -p fixtures/showcase.md
 | Markdown 预览 | 常驻 WKWebView、markdown-it，按块增量更新 DOM |
 | 公式与图表 | 内置 KaTeX；Mermaid 脚本按需加载 |
 | 配置 | Swift 实现的 TOML 子集解析器，内置参考配置和贴纸在 `Resources/Config/` |
-| AI 整理与改写 | URLSession 流式读取 OpenAI 和 Anthropic 兼容接口的 SSE 响应，复用差异视图 |
+| AI 改写 | URLSession 流式读取 OpenAI 和 Anthropic 兼容接口的 SSE 响应，复用差异视图 |
 | 文件监听 | FSEvents |
 | 导出与打印 | 预览页交出整篇 HTML，原生端内联样式、字体和图片。整页 PDF 和长图共用离屏排版，图片再转成位图。A4 PDF 通过 WebKit 分页，PDFKit 预览和存储使用同一份数据 |
 | Quick Look | 沙盒 App 扩展（`Sources/SilkQuickLook/`），加载同一套预览页 |

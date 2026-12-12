@@ -34,7 +34,7 @@ import Testing
         let menu = NSMenu()
         let child = NSMenu()
         menu.addItem(withTitle: "子菜单", action: nil, keyEquivalent: "").submenu = child
-        let item = child.addItem(withTitle: "整理与改写…", action: nil, keyEquivalent: "a")
+        let item = child.addItem(withTitle: "AI 改写…", action: nil, keyEquivalent: "a")
         item.keyEquivalentModifierMask = [.command, .control]
         let old = child.addItem(withTitle: "上一轮方向", action: nil, keyEquivalent: "9")
         old.keyEquivalentModifierMask = [.control, .option]
@@ -50,7 +50,7 @@ import Testing
         #expect(bindings.count == 1)
         #expect(bindings["乙"] == Keybind.parse("ctrl+opt+9"))
         #expect(issues.map(\.location.line) == [2, 6, 8])
-        #expect(issues.first?.message == "ctrl+cmd+a 已被「整理与改写…」占用")
+        #expect(issues.first?.message == "ctrl+cmd+a 已被「AI 改写…」占用")
         #expect(issues.contains { $0.message == "alt+CTRL+9 已被「乙」占用" })
     }
 

@@ -71,7 +71,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     var onDirtyChange: ((Bool) -> Void)?
     var onModeChange: ((ViewMode) -> Void)?
     var onOpenLink: ((URL, String?) -> Void)?
-    var onPreviewRewrite: ((PreviewContext, String?) -> Void)?
+    var onPreviewRewrite: ((PreviewContext) -> Void)?
     /// 文件被删除、保存失败等需要告诉窗口的状态变化。
     var onSessionChange: (() -> Void)?
 
@@ -581,11 +581,9 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         guard mode != .source, canEditDocument else { return }
         if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
         if canRewrite, onPreviewRewrite != nil {
-            let ai = MainMenu.aiContextItem(config: store.config.ai, defaults: store.defaults)
-            for item in ai.submenu?.items ?? [] where item.action != nil {
-                item.target = self
-                item.action = #selector(rewriteFromPreview(_:))
-            }
+            let ai = MainMenu.aiRewriteItem()
+            ai.target = self
+            ai.action = #selector(rewriteFromPreview(_:))
             menu.insertItem(ai, at: 0)
         }
         let edit = NSMenuItem(title: "编辑", action: #selector(editFromPreview), keyEquivalent: "")
@@ -625,13 +623,11 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     }
 
     @objc private func rewriteFromPreview(_ sender: NSMenuItem) {
-        let direction = sender.representedObject as? String
         withPreviewContext { doc, context in
             guard !context.selected || context.range != nil else {
                 return doc.showPreviewIssue("无法准确定位选区，未发送内容。请在源码中选中文字后再试。")
             }
-            if let direction, !doc.store.config.ai.actions.contains(where: { $0.name == direction }) { return }
-            doc.onPreviewRewrite?(context, direction)
+            doc.onPreviewRewrite?(context)
         }
     }
 
@@ -665,6 +661,47 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
             selection = mode != .read && range.length > 0 ? range : nil
         }
         return captureRewrite(selection: selection != nil, selectedRange: selection)
+    }
+
+    /// AI 改写小窗贴着哪里弹：有选区就贴在选区最后一个字的下方，小窗朝右下展开，选中的内容留在上方看得见。
+    /// 没有选区时贴在可见区域顶部。
+    func rewriteAnchor(previewContext: PreviewContext?) -> (view: NSView, rect: NSRect) {
+        let web = preview.webView
+        if previewContext != nil || mode == .read {
+            if previewContext != nil, let point = web.lastContextPoint, web.bounds.contains(point) {
+                return (web, NSRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2))
+            }
+            let bounds = web.bounds
+            return (web, NSRect(x: bounds.midX - 1, y: bounds.minY + 40, width: 2, height: 2))
+        }
+        let textView = editor.textView
+        let visible = textView.visibleRect
+        let fallback = (textView as NSView, NSRect(x: visible.midX - 1, y: visible.minY + 40, width: 2, height: 2))
+        let range = textView.selectedRange()
+        guard range.length > 0, let layout = textView.layoutManager, let container = textView.textContainer else {
+            return fallback
+        }
+        let origin = textView.textContainerOrigin
+        func rect(_ characters: NSRange) -> NSRect {
+            let glyphs = layout.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+            return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+        }
+        // 选区末尾的换行和空白不算，箭头指向最后一个可见的字。
+        let text = textView.string as NSString
+        var end = NSMaxRange(range)
+        while end > range.location,
+              let scalar = UnicodeScalar(text.character(at: end - 1)),
+              CharacterSet.whitespacesAndNewlines.contains(scalar) { end -= 1 }
+        if end > range.location {
+            let last = rect(text.rangeOfComposedCharacterSequence(at: end - 1))
+            if visible.intersects(last) {
+                return (textView, NSRect(x: last.maxX - 1, y: last.minY, width: 2, height: last.height))
+            }
+        }
+        // 末尾滚出了视口：贴在选区可见部分的右下角。
+        let shown = rect(range).intersection(visible)
+        guard !shown.isNull, !shown.isEmpty else { return fallback }
+        return (textView, NSRect(x: shown.maxX - 1, y: shown.maxY - 20, width: 2, height: 20))
     }
 
     /// 切换范围时重新取原文，同时让上一次范围的生成结果失效。

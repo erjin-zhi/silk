@@ -99,7 +99,7 @@ import Testing
         let dir = TempDir()
         let doc = controller(in: dir)
         doc.open(dir.write("a.md", "正文"))
-        doc.onPreviewRewrite = { _, _ in }
+        doc.onPreviewRewrite = { _ in }
         let web = try #require(preview(in: doc.view))
         let event = try #require(NSEvent.mouseEvent(
             with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -113,11 +113,8 @@ import Testing
             #expect(menu.items.first?.title == "编辑")
             #expect(menu.items.first?.target === doc)
             #expect(menu.items.last === copy)
-            let ai = try #require(menu.item(withTitle: "AI 改写")?.submenu)
-            #expect(ai.item(withTitle: "整理与改写…")?.target === doc)
-            let quick = try #require(ai.item(withTitle: "润色"))
-            #expect(quick.target === doc)
-            #expect(quick.representedObject as? String == "润色")
+            let ai = try #require(menu.item(withTitle: "AI 改写…"))
+            #expect(ai.target === doc && ai.submenu == nil)
         }
         doc.beginComparing()
         let blocked = NSMenu()

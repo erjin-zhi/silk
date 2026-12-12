@@ -7,7 +7,7 @@ struct AIPrompt: Sendable {
     必须遵守：
     - 保留原有事实、数字、日期、人名、专有名词、链接地址、图片地址，不得编造新信息。
     - 代码块、行内代码、公式、表格里的数据原样保留。
-    - 保持原文的语言（中文就用中文）。
+    - 保持原文的语言（中文就用中文），除非编辑要求另有说明。
     - 原文中的 [[双链]]、脚注标记、==高亮==、HTML 标签保持可用。
     """
 
@@ -38,17 +38,8 @@ struct AIPrompt: Sendable {
         return text.startIndex
     }
 
-    func request(action: AIPreset?, style: AIPreset?, extra: String) -> AIRequest {
-        var parts: [String] = []
-        if let action {
-            parts.append("【编辑要求：\(action.name)】\n\(action.prompt)")
-        }
-        if let style {
-            parts.append("【目标风格：\(style.name)】\n\(style.prompt)\n按这个风格调整措辞和语气，但仍遵守上面的保留规则。")
-        }
-        if !extra.allSatisfy(\.isWhitespace) {
-            parts.append("【补充要求】\n\(extra)")
-        }
+    func request(instruction: String) -> AIRequest {
+        var parts = ["【编辑要求】\n\(instruction.trimmingCharacters(in: .whitespacesAndNewlines))"]
         if selection {
             parts.append("【说明】这是一篇文档中的一段，只修改这一段，输出也只包含这一段。")
         }
@@ -79,27 +70,5 @@ struct AIPrompt: Sendable {
         var output = String(text[first.startIndex..<last.endIndex])
         if let end = body.last, end.isNewline { output.append(end) }
         return output
-    }
-
-    static func actionTOML(name: String, prompt: String, date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-
-        let value: String
-        // 字面量不能包含三连单引号或控制字符。CRLF 也要转义，否则解析时会变成 LF。
-        if prompt.range(of: "'''", options: .literal) != nil || prompt.unicodeScalars.contains(where: {
-            ($0.value < 32 && $0 != "\t" && $0 != "\n") || $0.value == 127
-        }) {
-            value = "\"\"" + ConfigParser.quoted(prompt) + "\"\""
-        } else {
-            value = "'''\n" + prompt + "'''"
-        }
-        return """
-        # 在 Silk 里「存为方向」添加于 \(formatter.string(from: date))
-        [[ai.action]]
-        name = \(ConfigParser.quoted(name))
-        prompt = \(value)
-        """
     }
 }

@@ -348,7 +348,7 @@ final class MarkdownTextView: NSTextView {
         let item = NSMenuItem(title: format.title, action: nil, keyEquivalent: "")
         item.submenu = format
         menu.insertItem(item, at: 0)
-        menu.insertItem(MainMenu.aiContextItem(), at: 1)
+        menu.insertItem(MainMenu.aiRewriteItem(), at: 1)
         menu.insertItem(.separator(), at: 2)
         return menu
     }

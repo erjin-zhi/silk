@@ -340,9 +340,12 @@ final class PreviewController: NSObject, WKNavigationDelegate {
 /// 白天以浅色打开、晚上系统自动切到深色后，顶部工具栏下面那条还是浅色。所以外观一变就按新外观重设一次。
 final class PreviewWebView: WKWebView {
     var onContextMenu: ((NSMenu) -> Void)?
+    /// 最近一次右键的位置（视图坐标），AI 改写小窗贴着这里弹出。
+    private(set) var lastContextPoint: NSPoint?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        lastContextPoint = convert(event.locationInWindow, from: nil)
         onContextMenu?(menu)
     }
 

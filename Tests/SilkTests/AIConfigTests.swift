@@ -12,56 +12,27 @@ import Testing
     base-url = "http://localhost:11434/v1"
     """
 
-    @Test func 内置顺序与覆盖() throws {
+    @Test func 旧版方向和风格配置被静默忽略() throws {
         let dir = TempDir()
         let store = ConfigStore(root: dir.url)
         store.reload()
-        let ai = store.config.ai
         #expect(store.issues.isEmpty)
-        #expect(ai.providers.isEmpty && ai.defaultProvider.isEmpty)
-        #expect(ai.builtinActions && ai.builtinStyles)
-        #expect(ai.actions.map(\.name) == ["整理排版", "润色", "精简", "扩写", "提炼要点"])
-        #expect(ai.styles.map(\.name) == ["公众号", "小红书", "正式汇报", "口语化"])
-        #expect((ai.actions + ai.styles).allSatisfy { !$0.hint.isEmpty && !$0.prompt.isEmpty })
-        #expect(ai.bindings["润色"] == Keybind.parse("ctrl+opt+2"))
+        #expect(store.config.ai.providers.isEmpty && store.config.ai.defaultProvider.isEmpty)
         dir.write("config.toml", """
+        [ai]
+        builtin-actions = false
+        builtin-styles = true
         [[ai.action]]
         name = '润色'
+        keybind = 'ctrl+opt+2'
         prompt = '改写测试'
         [[ai.style]]
         name = '小红书'
         enabled = false
-        [[ai.style]]
-        name = '周报'
-        prompt = '分点'
-        """)
+        """ + "\n" + provider)
         store.reload()
-        let current = store.config.ai
         #expect(store.issues.isEmpty)
-        #expect(current.actions[1].prompt == "改写测试")
-        #expect(current.actions[1].hint == ai.actions[1].hint)
-        #expect(current.bindings == ai.bindings)
-        #expect(current.styles.map(\.name) == ["公众号", "正式汇报", "口语化", "周报"])
-        dir.write("config.toml", """
-        [ai]
-        builtin-actions = false
-        builtin-styles = false
-        [[ai.style]]
-        name = "缺少提示"
-        [[ai.action]]
-        name = "空"
-        prompt = " "
-        [[ai.action]]
-        name = "超长"
-        prompt = "\(String(repeating: "字", count: 22000))"
-        [[ai.style]]
-        name = '周报'
-        prompt = '分点'
-        """)
-        store.reload()
-        #expect(store.config.ai.styles.map(\.name) == ["周报"])
-        #expect(store.config.ai.actions.isEmpty)
-        #expect(store.issues.count == 3)
+        #expect(store.config.ai.providers.map(\.name) == ["本地"])
     }
 
     @Test func 模型校验与边界() {

@@ -38,9 +38,9 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor
-@Suite(.serialized) struct AIRewriteSheetTests {
+@Suite(.serialized) struct AIRewritePopoverTests {
     private let dir = TempDir()
-    private let suite = "silk-rewrite-sheet-\(UUID().uuidString)"
+    private let suite = "silk-rewrite-popover-\(UUID().uuidString)"
 
     private func provider(_ path: String) -> String {
         """
@@ -61,9 +61,9 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         return nil
     }
 
-    private func prepare(config: String, automatic: Bool = true, selected: Bool = false,
+    private func prepare(config: String, instruction: String = "润色一下", selected: Bool = false,
                          text: String = "前文\n原文\n后文") throws
-        -> (ConfigStore, DocumentViewController, AIRewriteSheet) {
+        -> (ConfigStore, DocumentViewController, AIRewritePopover) {
         _ = NSApplication.shared
         RewriteStream.requests.withLock { $0.removeAll() }
         let session = URLSessionConfiguration.ephemeral
@@ -82,14 +82,13 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
             editor.setSelectedRange((doc.text as NSString).range(of: "原文"))
         }
         let target = try #require(doc.beginRewrite())
-        let sheet = AIRewriteSheet(document: doc, target: target, store: store, direction: "润色",
-                                   style: "公众号", automatic: automatic, client: client)
+        let sheet = AIRewritePopover(document: doc, target: target, store: store, instruction: instruction, client: client)
         _ = sheet.view
         sheet.viewDidAppear()
         return (store, doc, sheet)
     }
 
-    private func close(_ sheet: AIRewriteSheet, _ store: ConfigStore) {
+    private func close(_ sheet: AIRewritePopover, _ store: ConfigStore) {
         sheet.viewWillDisappear()
         store.defaults.removePersistentDomain(forName: suite)
     }
@@ -114,7 +113,7 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         defer { close(sheet, store) }
         #expect(!sheet.copyExampleButton.isHiddenOrHasHiddenAncestor)
         #expect(sheet.copyExampleButton.title == "拷贝示例配置")
-        let example = AIRewriteSheet.exampleConfig
+        let example = AIRewritePopover.exampleConfig
         #expect(example.contains(#"api-key = "sk-...""#))
         dir.write("config.toml", skeleton + "\n" + example.replacingOccurrences(of: "sk-...", with: "sk-test"))
         store.reload()
@@ -126,30 +125,43 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         #expect(sheet.primary.isEnabled && RewriteStream.count == 0)
     }
 
-    @Test func fullScopeUsesBodyOnlyAndHasNoSegmentedControl() throws {
+    @Test func fullScopeUsesBodyOnlyAndHidesScopeSwitch() throws {
         let text = "---\ntitle: 不发送\n---\n正文🌱"
         let (store, _, sheet) = try prepare(config: "", text: text)
         defer { close(sheet, store) }
-        #expect(sheet.scope.superview == nil)
-        #expect(sheet.fullScope.superview != nil && sheet.fullScope.stringValue == "全文 · 3 字")
-        #expect(sheet.scopeHint.stringValue == "在编辑器里选中一段，可以只改那一段")
-        #expect(sheet.scopeHint.textColor == .secondaryLabelColor)
+        #expect(sheet.scope.isHidden)
+        #expect(sheet.quote.stringValue == "全文 · 3 字（选中一段可以只改那一段）")
+        #expect(sheet.view.fittingSize.width == AIRewritePopover.width)
+    }
+
+    @Test func popoverOpensToTheLowerRightOfTheSelectionEndAndStaysVisible() {
+        let visible = NSRect(x: 0, y: 100, width: 800, height: 600)
+        let width = AIRewritePopover.width
+        let middle = WorkspaceWindowController.lowerRight(of: NSRect(x: 300, y: 260, width: 2, height: 18), in: visible)
+        #expect(middle == NSRect(x: 278, y: 260, width: width, height: 18))
+        let nearRight = WorkspaceWindowController.lowerRight(of: NSRect(x: 780, y: 260, width: 2, height: 18), in: visible)
+        #expect(nearRight.maxX == visible.maxX)
+        let nearLeft = WorkspaceWindowController.lowerRight(of: NSRect(x: 4, y: 260, width: 2, height: 18), in: visible)
+        #expect(nearLeft.minX == visible.minX)
+        let narrow = WorkspaceWindowController.lowerRight(of: .zero, in: NSRect(x: 0, y: 0, width: 200, height: 300))
+        #expect(narrow.width == 200 && narrow.minX == 0)
     }
 
     @Test(arguments: [60_000, 60_001])
-    func selectedScopeAndLengthWarningExcludeTheHeaderFromFullBody(count: Int) throws {
+    func selectionIsQuotedAndLengthWarningExcludesTheHeader(count: Int) throws {
         let text = "---\ntitle: 标题\n---\n原文" + String(repeating: "字", count: count - 2)
         let (store, _, sheet) = try prepare(config: "", selected: true, text: text)
         defer { close(sheet, store) }
-        #expect(sheet.fullScope.superview == nil)
-        #expect(sheet.scope.segmentCount == 2 && sheet.scope.selectedSegment == 0)
-        #expect(sheet.scope.label(forSegment: 1) == "全文 \(count.formatted()) 字")
+        #expect(!sheet.scope.isHidden && sheet.scope.selectedSegment == 0)
+        #expect(sheet.quote.stringValue == "「原文」")
         #expect(sheet.status.stringValue.isEmpty)
         sheet.scope.selectedSegment = 1
         #expect(sheet.scope.sendAction(sheet.scope.action, to: sheet.scope.target))
+        #expect(sheet.quote.stringValue.hasPrefix("全文 · \(count.formatted()) 字"))
         #expect(sheet.status.stringValue.contains("文档较长") == (count > 60_000))
         sheet.scope.selectedSegment = 0
         #expect(sheet.scope.sendAction(sheet.scope.action, to: sheet.scope.target))
+        #expect(sheet.quote.stringValue == "「原文」")
         #expect(sheet.status.stringValue.isEmpty)
     }
 
@@ -157,8 +169,7 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         let (store, doc, sheet) = try prepare(config: "# 暂无模型")
         defer { close(sheet, store) }
         #expect(!sheet.primary.isEnabled)
-        #expect(sheet.actions.selected?.name == "润色")
-        #expect(sheet.styles.selected?.name == "公众号")
+        #expect(sheet.instruction.stringValue == "润色一下")
         dir.write("config.toml", provider("manual"))
         store.reload()
         try await waitFor { sheet.primary.isEnabled }
@@ -174,38 +185,44 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         #expect(!String(describing: saved).contains("example-test-key"))
     }
 
-    @Test func saveActionAppendsOnceAndSelectsNewDirection() throws {
-        let original = "# 保留注释\r\n" + provider("save")
-        let (store, doc, sheet) = try prepare(config: original, automatic: false)
+    @Test func emptyInstructionCannotStartAndRecentInstructionsAreRemembered() async throws {
+        let (store, _, sheet) = try prepare(config: provider("rewrite"), instruction: " \n")
         defer { close(sheet, store) }
-        let prompt = "保留所有数字和路径 C:\\demo，写成一段。"
-        sheet.extra.stringValue = prompt
-        try sheet.saveAction(named: "我的方向")
-        #expect(store.config.ai.actions.last?.prompt == prompt)
-        #expect(sheet.actions.selected?.name == "我的方向")
-        let saved = try Data(contentsOf: store.url)
-        #expect(saved.starts(with: Data((original + "\n\n# 在 Silk 里「存为方向」添加于 ").utf8)))
-        sheet.extra.stringValue = "不要覆盖"
-        #expect(throws: (any Error).self) { try sheet.saveAction(named: "我的方向") }
-        #expect(throws: (any Error).self) { try sheet.saveAction(named: "润色") }
-        #expect(try Data(contentsOf: store.url) == saved)
-        #expect(!doc.isDirty)
-        #expect(RewriteStream.count == 0)
+        #expect(sheet.instruction.placeholderString?.isEmpty == false)
+        #expect(!sheet.primary.isEnabled)
+        for text in ["精简到一半", "口语化一点", "精简到一半"] {
+            sheet.instruction.stringValue = "  \(text) "
+            sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            #expect(sheet.primary.isEnabled)
+            click(sheet.primary)
+            try await waitFor { sheet.primary.title == "替换" }
+        }
+        #expect(sheet.recentInstructions == ["精简到一半", "口语化一点"])
+        #expect(sheet.instruction.objectValues as? [String] == ["精简到一半", "口语化一点"])
+        #expect(RewriteStream.count == 3)
+        let sent = try #require(sheet.recentInstructions.first)
+        #expect(!sent.hasPrefix(" "))
     }
 
-    @Test func unfinishedConfigNeverAbsorbsNewAction() throws {
-        let (store, _, sheet) = try prepare(config: provider("manual"), automatic: false)
+    @Test func changingInstructionAfterResultRegeneratesInsteadOfReplacing() async throws {
+        let (store, doc, sheet) = try prepare(config: provider("rewrite"))
         defer { close(sheet, store) }
-        let broken = "mode = \"\"\"unfinished"
-        dir.write("config.toml", broken)
-        sheet.extra.stringValue = "不要覆盖"
-        #expect(throws: (any Error).self) { try sheet.saveAction(named: "待保存") }
-        #expect(dir.read("config.toml") == broken)
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" }
+        sheet.instruction.stringValue = "换个说法"
+        sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        #expect(sheet.primary.title == "开始" && sheet.primary.isEnabled)
+        #expect(sheet.copyButton.isEnabled)
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" && RewriteStream.count == 2 }
+        #expect(doc.text == "前文\n原文\n后文")
+        #expect(sheet.recentInstructions.first == "换个说法")
     }
 
     @Test func refusedReplacementCannotResendStaleContents() async throws {
         let (store, doc, sheet) = try prepare(config: provider("rewrite"))
         defer { close(sheet, store) }
+        click(sheet.primary)
         try await waitFor { sheet.primary.title == "替换" }
         let url = dir.write("note.md", "后来写入")
         doc.filesDidChange([url.path])
@@ -216,29 +233,24 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         #expect(sheet.status.stringValue.contains("没有写入"))
     }
 
-    @Test func quickActionStreamsThenShowsDiffAndReplacesOnlySelection() async throws {
+    @Test func selectionStreamsThenShowsDiffAndReplacesOnlySelection() async throws {
         let (store, doc, sheet) = try prepare(config: provider("rewrite"), selected: true)
         defer { close(sheet, store) }
+        click(sheet.primary)
         try await waitFor { sheet.primary.title == "替换" }
-        #expect(sheet.display.selectedSegment == 0)
-        #expect(!sheet.comparison.isHidden)
-        #expect(sheet.comparison.content?.before == "前文\n原文\n后文")
-        #expect(sheet.comparison.content?.after == "前文\n新的内容\n后文")
-        #expect(sheet.copyButton.isEnabled && sheet.regenerate.isEnabled)
-        #expect(doc.text == "前文\n原文\n后文")
-        sheet.display.selectedSegment = 1
-        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
-        #expect(sheet.comparison.resultOnly && !sheet.comparison.isHidden)
-        sheet.display.selectedSegment = 2
-        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
-        #expect(sheet.comparison.isHidden)
+        #expect(sheet.display.selectedSegment == 0 && !sheet.display.isHidden)
         #expect(sheet.output.string.contains("原文"))
         #expect(sheet.output.string.contains("新的内容"))
         #expect(!sheet.output.string.contains("不展示"))
         #expect(!sheet.output.string.contains("前文"))
+        #expect(sheet.copyButton.isEnabled && sheet.regenerate.isEnabled)
+        #expect(doc.text == "前文\n原文\n后文")
+        sheet.display.selectedSegment = 1
+        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
+        #expect(sheet.output.string == "新的内容")
         click(sheet.regenerate)
         try await waitFor { sheet.primary.title == "替换" && RewriteStream.count == 2 }
-        #expect(!sheet.comparison.isHidden && !sheet.comparison.resultOnly)
+        #expect(sheet.display.selectedSegment == 0)
         click(sheet.primary)
         #expect(doc.text == "前文\n新的内容\n后文")
         #expect(doc.selectedText == "新的内容")
@@ -248,6 +260,7 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
     @Test func truncatedResultCanOnlyBeCopiedOrRegenerated() async throws {
         let (store, doc, sheet) = try prepare(config: provider("short"))
         defer { close(sheet, store) }
+        click(sheet.primary)
         try await waitFor { sheet.status.stringValue.contains("截断") }
         #expect(!sheet.primary.isEnabled)
         #expect(sheet.copyButton.isEnabled && sheet.regenerate.isEnabled)
@@ -260,6 +273,7 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
     func stoppingOrCancellingInterruptsStreamWithoutWritingBack(path: String) async throws {
         let (store, doc, sheet) = try prepare(config: provider(path))
         defer { close(sheet, store) }
+        click(sheet.primary)
         try await waitFor { sheet.primary.title == "停止" && sheet.output.string.contains("新的") }
         if path == "wait-stop" {
             click(sheet.primary)
