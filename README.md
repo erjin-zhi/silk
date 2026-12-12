@@ -21,7 +21,7 @@
 - **文件夹全文搜索**：`⇧⌘F` 在整个文件夹的 Markdown 里搜索文字（不分大小写），列出每处命中所在的行；打开结果会滚到那一行并闪烁提示，对照和源码模式下同时选中命中的文字，之后在源码里按 `⌘G` 可以继续查找。
 - **AI 整理与改写**：选中一段或处理全文，叠加写作风格和补充要求，生成后先看差异，再决定是否替换。支持 OpenAI 和 Anthropic 兼容接口，需[自行配置模型](#ai-整理与改写)。
 - **导出图片**：在「文件 → 导出 → 图片…」里预览整篇长图，可选雾蓝、专业汇报、新途径·汇报、新途径·卡片、新途径·通知、暖笺、素白，保存为 PNG、JPEG 或直接拷贝。通过「模板库」可拷贝当前模板配置、打开配置文件、重新载入配置。详见[模板预览和配置](Templates/README.md)。
-- **导出 PDF / HTML**：「文件 → 导出」把渲染好的文档存成分页 PDF，或单个独立的 HTML 文件（样式、公式字体、本地图片都嵌在文件里）。导出和打印一律使用浅色主题，折叠内容展开，图表全部画好。
+- **导出 PDF / HTML** 可先预览整页或 A4 分页的 PDF，也可保存独立的 HTML 文件，内嵌样式、公式字体和本地图片。导出和打印都使用浅色主题，折叠内容展开，图表全部画好。
 - **与磁盘原文比较**：「文件 → 与磁盘版本比较…」左右展示磁盘版本和当前编辑内容的排版效果，支持切换到「源码差异」。外部修改引起冲突时，提示条上也有「比较…」。看完可以直接选择存储自己的修改或载入磁盘版本。
 - **Quick Look**：在 Finder 里选中 Markdown 文件按空格，用和阅读模式相同的渲染预览。
 - **自动更新**：基于 Sparkle，默认每天在后台检查一次；「Silk → 检查更新…」随时手动检查。「关于 Silk」窗口里显示版本号和上次检查时间，可以关闭自动检查，或选择自动下载并在退出时安装。
@@ -42,6 +42,16 @@
 | 双链 | `[[文档]]`、别名和跨文件标题锚点 |
 
 正文中单次回车会显示为换行，空一行才分段。任务列表目前用于展示，勾选状态需在源码中修改。可以打开 [示例文档](fixtures/showcase.md) 查看渲染效果。
+
+### 导出 PDF
+
+选择「文件 → 导出 → PDF…」（`⇧⌘E`），在预览里滚动查看全文，确认后点「存储…」。保存的就是当前预览的 PDF。切换模板或页面会重新排版，排版过程中仍可切换或取消。
+
+- **标准** 沿用原来的 A4 分页效果。第一次打开时默认选它，「整页」不可选。
+- **整页** 选用图片模板后默认使用这种方式。整篇排成宽 720 pt 的一页，外观和同模板的长图一致，正文可以选中、搜索。高度超过 14,400 pt 时会提示并自动切到 A4 分页。
+- **A4 分页** 适合打印，四边各留 48 pt。保留模板的字体、颜色和标题样式，去掉卡片外框和阴影。色带、丝带、远山和页首贴纸只出现在第一页，页尾贴纸只在全文末尾出现一次。
+
+图片和 PDF 共用[模板库](Templates/README.md)，分开记住上次成功导出的模板。直接打印（`⌘P`）和导出 HTML 沿用原有样式。
 
 ### 图片尺寸与格式
 
@@ -132,16 +142,26 @@ browser = "Safari"
 | `[link]` | `browser` | `""` | 网页链接可指定浏览器名称或 bundle ID，如 `"Google Chrome"` 或 `"com.apple.Safari"`。留空或找不到时用系统默认浏览器 |
 | `[image-export]` | `template` | `""` | 默认模板名，留空沿用上次选择，找不到时用第一项 |
 | `[image-export]` | `format` | `"png"` | `png` 或 `jpeg` |
-| `[image-export]` | `builtin-templates` | `true` | 设为 `false` 时只显示自定义模板 |
+| `[image-export]` | `builtin-templates` | `true` | 设为 `false` 时，图片和 PDF 都只使用自定义模板，PDF 仍可选「标准」 |
+| `[pdf-export]` | `template` | `""` | 留空沿用上次导出 PDF 的模板，`"标准"` 表示不套模板。指定的模板不存在或已隐藏时提示配置问题并回到「标准」 |
+| `[pdf-export]` | `page` | `"long"` | `long` 整页，`a4` A4 分页。「标准」始终分页 |
 | `[[image-template]]` | `name`、`enabled`、排版、颜色和贴纸 | 内置 7 款 | 每个模板单独写一段，详见[模板字段表与预览](Templates/README.md) |
 
 字体、字号和缩放立即应用到所有窗口。快捷键调过的字号和缩放在重启后仍然有效，直到你修改配置中的对应值。「编辑器字号 → 恢复默认」回到配置值，「实际大小」始终回到 1 倍。指定了固定模式后，临时切换模式不会改变下次打开文档的选择。草稿仍会进入可编辑模式。
 
-链接设置在下次点链接时生效，图片设置在下次打开导出表单时生效。最近打开的具体记录、窗口和会话状态等由应用另行保存。自动更新仍在「关于 Silk」里设置。暂不支持用 `[keybind]` 修改通用菜单快捷键。
+链接设置在下次点链接时生效，图片和 PDF 的默认设置在下次打开对应表单时生效。要在当前表单查看模板修改，可点「模板库 → 重新载入配置」。最近打开的具体记录、窗口和会话状态等由应用另行保存。自动更新仍在「关于 Silk」里设置。暂不支持用 `[keybind]` 修改通用菜单快捷键。
 
-### 修改图片模板
+### 修改图片和 PDF 共用的模板
 
-在「文件 → 导出 → 图片…」里选「模板库 → 拷贝当前模板配置」，把拷贝的段落粘到配置末尾，改名就能新增一款。只想调整某个内置模板时，写同名段落和要改的字段即可。例如下面的配置会更改「专业汇报」的强调色，并隐藏「暖笺」。
+要让 PDF 默认按「新途径·汇报」分页，在配置里加入下面一段。
+
+```toml
+[pdf-export]
+template = "新途径·汇报"
+page = "a4"
+```
+
+在图片或 PDF 导出表单中选好模板，点「模板库 → 拷贝当前模板配置」，把拷贝的段落粘到配置末尾，改名就能新增一款。只想调整某个内置模板时，写同名段落和要改的字段即可。下面的配置会更改「专业汇报」的强调色，并隐藏「暖笺」。
 
 ```toml
 [[image-template]]
@@ -356,6 +376,9 @@ SILK_DEBUG=1 SILK_PROFILE=dev build.nosync/Silk.app/Contents/MacOS/Silk
 swift scripts/debug.swift action=dump path=/tmp/silk-state.txt
 swift scripts/debug.swift action=snapshot path=/tmp/silk-window.png
 swift scripts/debug.swift action=export format=png template=专业汇报 path=/tmp/silk-report.png
+swift scripts/debug.swift action=export format=pdf template=专业汇报 page=long path=/tmp/silk-long.pdf
+swift scripts/debug.swift action=export format=pdf template=专业汇报 page=a4 path=/tmp/silk-a4.pdf
+swift scripts/debug.swift action=export format=pdf path=/tmp/silk-standard.pdf
 ```
 
 打开一篇有正文的文档后，可用下面的命令预选 AI 方向和风格。调试指令只打开表单，不发送请求。
@@ -390,7 +413,7 @@ qlmanage -p fixtures/showcase.md
 | 配置 | Swift 实现的 TOML 子集解析器，内置参考配置和贴纸在 `Resources/Config/` |
 | AI 整理与改写 | URLSession 流式读取 OpenAI 和 Anthropic 兼容接口的 SSE 响应，复用差异视图 |
 | 文件监听 | FSEvents |
-| 导出与打印 | 预览页交出整篇 HTML，原生端内联样式、字体和图片；PDF 由离屏 WKWebView 按纸张分页，图片使用独立模板排版并将整篇绘制到一张位图 |
+| 导出与打印 | 预览页交出整篇 HTML，原生端内联样式、字体和图片。整页 PDF 和长图共用离屏排版，图片再转成位图。A4 PDF 通过 WebKit 分页，PDFKit 预览和存储使用同一份数据 |
 | Quick Look | 沙盒 App 扩展（`Sources/SilkQuickLook/`），加载同一套预览页 |
 | 自动更新 | Sparkle 2，EdDSA 签名的 appcast，托管在 GitHub Release |
 | 应用图标 | Icon Composer 分层图标，见 [品牌资源说明](Resources/Brand/README.md) |

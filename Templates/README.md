@@ -1,6 +1,6 @@
-# Silk 图片模板库
+# Silk 图片和 PDF 模板库
 
-在「文件 → 导出 → 图片…」中选模板，滚动查看全文，存成 PNG、JPEG 或直接拷贝。下面的缩略图来自 Silk 实际导出，周报数字仅用于展示排版。
+「文件 → 导出」里的「图片…」和「PDF…」共用以下模板。图片可以存成 PNG、JPEG 或直接拷贝。下面的缩略图来自 Silk 实际导出，周报数字仅用于展示排版。
 
 | [专业汇报](../Resources/Config/default-config.toml) | [新途径·汇报](../Resources/Config/default-config.toml) |
 | --- | --- |
@@ -16,9 +16,23 @@
 | --- | --- | --- |
 | [![雾蓝预览](Previews/mist.png)](Previews/mist.png) | [![暖笺预览](Previews/paper.png)](Previews/paper.png) | [![素白预览](Previews/plain.png)](Previews/plain.png) |
 
+## 在 PDF 中使用模板
+
+按 `⇧⌘E` 打开「导出 PDF」，选一款模板并预览。「整页」和上面的长图一样保留整张卡片，宽 720 pt，文字可以选中和搜索。全文高度超过 14,400 pt 时，Silk 会提示并切换成「A4 分页」。选「标准」可使用原来不带模板的分页样式。
+
+「A4 分页」保留模板字号、行高、字体和标题样式。四周统一留 48 pt，卡片去掉渐变边框和阴影，纸面使用 `paper-color`。丝带、远山或色带仅在第一页顶部出现，`header-sticker` 跟随标题区。`sticker` 只出现一次，留在全文末尾，空间不够时随末段一起移到下一页。
+
+图片和 PDF 各自记住上次导出的模板。要让 PDF 默认用「新途径·汇报」并按 A4 分页，可在配置中写入以下内容。
+
+```toml
+[pdf-export]
+template = "新途径·汇报"
+page = "a4"  # 整页用 "long"
+```
+
 ## 添加、修改和移除模板
 
-在「文件 → 导出 → 图片…」中选择「模板库 → 拷贝当前模板配置」，再选「打开配置文件」。把拷贝的段落粘贴到文件末尾，改名后保存。重新打开导出表单，或点「模板库 → 重新载入配置」查看效果。有问题时「模板库」旁会出现 ⚠。
+在图片或 PDF 导出表单选好模板，点「模板库 → 拷贝当前模板配置」，再选「打开配置文件」。把拷贝的段落粘贴到文件末尾，改名后保存。重新打开导出表单，或点「模板库 → 重新载入配置」查看效果。有问题时「模板库」旁会出现 ⚠。PDF 的「标准」没有模板配置可拷贝。
 
 每个模板从 `[[image-template]]` 开始，至少写一个 `name`。内置模板按默认配置顺序排列。用同名段落覆盖个别字段，位置不变，删掉覆盖即可恢复。新名字按书写顺序追加，重复名字只认第一项。设 `enabled = false` 隐藏一项，或在 `[image-export]` 下设 `builtin-templates = false` 只用自己的模板。
 
@@ -43,7 +57,7 @@ fill-color = "#ECF6F3"
 | `font` | 标题和引用的字体，`sans` 无衬线、`serif` 衬线 |
 | `font-size` | 正文字号 14–24 px，默认 19 |
 | `line-height` | 行高倍数 1.4–2.2，默认 1.78 |
-| `padding` | 正文左右内边距 24–80 px，默认 52 |
+| `padding` | 图片和整页 PDF 的正文左右内边距 24–80 px，默认 52 |
 | 颜色 | 值用 `#RRGGBB`。正文 `text-color`、次要文字 `secondary-color`、标题 `heading-color`、强调色 `accent-color`、链接 `link-color`、分隔线 `line-color`、底纹 `fill-color`、高亮 `highlight-color`、纸面 `paper-color`、卡片渐变 `frame-start-color` / `frame-middle-color` / `frame-end-color` |
 | `sticker` | 右下方独占一行的 PNG 贴纸，空字符串可移除内置贴纸 |
 | `header-sticker` | 右上角贴纸，正文整体下移；搭配 `band` 时立在色带下沿，有一级标题时和标题并排 |
