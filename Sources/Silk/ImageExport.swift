@@ -84,7 +84,9 @@ enum ImageExport {
       box.append(image);
       insert(box);
     }
-    await place(headerSticker, 'header', 'image-header', box => main.prepend(box));
+    // 色带模板的文档以一级标题开头时，标题写进色带，贴纸跟着标题区，立在色带下沿。
+    const title = art === 'band' ? main.querySelector(':scope > .blk:first-of-type:has(> h1)') : null;
+    await place(headerSticker, 'header', 'image-header', box => (title ?? main).prepend(box));
     await place(sticker, 'footer', 'image-footer', box => main.append(box));
     await document.fonts.ready;
     for (const node of document.querySelectorAll('table, .katex-display')) {

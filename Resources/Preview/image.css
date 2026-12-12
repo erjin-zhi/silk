@@ -87,6 +87,57 @@ body {
 [data-art=band] .markdown-body > .blk:first-child {
   margin-top: 0;
 }
+[data-art=band] .markdown-body:has(> .blk:first-of-type > h1) {
+  padding-top: 0;
+}
+[data-art=band] .markdown-body:has(> .blk:first-of-type > h1)::before,
+[data-art=band] .markdown-body:has(> .blk:first-of-type > h1)::after {
+  display: none;
+}
+[data-art=band] .markdown-body > .blk:first-of-type:has(> h1) {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 172px;
+  margin: 0 calc(-1 * var(--padding));
+  padding: 40px var(--padding) 34px;
+  background:
+    linear-gradient(
+      110deg,
+      var(--accent),
+      color-mix(in srgb, var(--accent) 62%, white));
+}
+[data-art=band] .markdown-body > .blk:first-of-type:has(> h1)::before {
+  content: "";
+  position: absolute;
+  top: -122px;
+  right: 6%;
+  width: 184px;
+  height: 184px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 52%, white);
+}
+[data-art=band] .blk:first-of-type > h1 {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #fff;
+  text-wrap: pretty;
+}
+[data-art=band] .blk:first-of-type > h1::after {
+  display: none;
+}
+[data-art=band] .blk:first-of-type:has(> .image-header) > h1 {
+  padding-right: 168px;
+}
+[data-art=band] .markdown-body > .blk:first-of-type:has(> h1) + .blk {
+  margin-top: 40px;
+}
+.blk > .image-header {
+  top: auto;
+  bottom: -26px;
+}
 .markdown-body:has(> .image-header) {
   position: relative;
   padding-top: 188px;

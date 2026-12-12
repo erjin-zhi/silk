@@ -84,6 +84,17 @@ import Testing
         #expect(top.redComponent < 0.05 && abs(top.greenComponent - 84.0 / 255) < 0.03 && top.blueComponent > 0.97)
         let below = try #require(pixels.colorAt(x: 20, y: 260))
         #expect(below.redComponent > 0.99 && below.greenComponent > 0.99 && below.blueComponent > 0.99)
+
+        // 以一级标题开头时标题写进色带：色带跟着标题区，下面不再空出一段。
+        let titled = document("<div class='blk blk-h'><h1>标题</h1></div><div class='blk'><p>通知</p></div>")
+        let titledPlain = try await ImageExport.render(html: titled, template: template("素白"))
+        let titledBand = try await ImageExport.render(html: titled, template: band)
+        #expect(titledBand.height < titledPlain.height + 240)
+        let bandPixels = NSBitmapImageRep(cgImage: titledBand)
+        let inBand = try #require(bandPixels.colorAt(x: 20, y: 300))
+        #expect(inBand.redComponent < 0.05 && inBand.blueComponent > 0.97)
+        let afterBand = try #require(bandPixels.colorAt(x: 20, y: 380))
+        #expect(afterBand.redComponent > 0.99 && afterBand.greenComponent > 0.99)
     }
 
     @Test func longDocumentsStayWithinBitmapBudget() throws {
