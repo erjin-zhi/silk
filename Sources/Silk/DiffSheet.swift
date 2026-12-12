@@ -1,6 +1,6 @@
 import AppKit
 
-/// 与磁盘原文的差异对照：以表单形式盖在窗口上，红色是磁盘上有、编辑器里没有的，绿色是编辑器里新写的。
+/// 与磁盘原文的差异对照。默认看排版，链接地址、文件头等细节可以切换到源码核对。
 /// 看完可以直接决定留哪一边。
 @MainActor
 final class DiffSheet: NSViewController {
@@ -10,14 +10,19 @@ final class DiffSheet: NSViewController {
     /// 磁盘上的内容；nil 表示文件被删除或移走了。
     private let disk: String?
     private let mine: String
+    private let base: URL
     private let onChoice: (Choice) -> Void
     private(set) var lines: [LineDiff.Line] = []
     let textView = NSTextView()
+    let comparison = RenderedComparison(frame: .zero)
+    private let scroll = NSScrollView()
+    let display = NSSegmentedControl(labels: ["排版对比", "源码差异"], trackingMode: .selectOne, target: nil, action: nil)
 
-    init(fileName: String, disk: String?, mine: String, onChoice: @escaping (Choice) -> Void) {
+    init(fileName: String, disk: String?, mine: String, base: URL, onChoice: @escaping (Choice) -> Void) {
         self.fileName = fileName
         self.disk = disk
         self.mine = mine
+        self.base = base
         self.onChoice = onChoice
         super.init(nibName: nil, bundle: nil)
     }
@@ -39,7 +44,7 @@ final class DiffSheet: NSViewController {
         if disk == nil {
             subtitle.stringValue = "磁盘上的文件已被删除或移走，下面是编辑器里的全部内容"
         } else if changed {
-            subtitle.stringValue = "编辑器里新增 \(added) 行（绿色）、删掉 \(removed) 行（红色）"
+            subtitle.stringValue = "新增 \(added) 行，删除 \(removed) 行"
         } else {
             subtitle.stringValue = "编辑器里的内容和磁盘上的文件一致"
         }
@@ -54,14 +59,18 @@ final class DiffSheet: NSViewController {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textStorage?.setAttributedString(Self.render(lines, empty: disk == nil ? "（空文档）" : "没有差异"))
         textView.setAccessibilityLabel("差异")
 
-        let scroll = NSScrollView()
         scroll.documentView = textView
         scroll.hasVerticalScroller = true
         scroll.borderType = .lineBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.isHidden = true
+        comparison.translatesAutoresizingMaskIntoConstraints = false
+        comparison.show(.init(before: disk, after: mine, base: base, titles: ["磁盘版本", "我的修改"]))
+        display.selectedSegment = 0
+        display.target = self
+        display.action = #selector(displayChanged)
 
         let close = NSButton(title: "关闭", target: self, action: #selector(closeTapped))
         close.keyEquivalent = "\u{1b}"
@@ -78,11 +87,11 @@ final class DiffSheet: NSViewController {
         header.alignment = .leading
         header.spacing = 2
         header.translatesAutoresizingMaskIntoConstraints = false
-        let buttons = NSStackView(views: [close, NSView(), loadDisk, keep])
+        let buttons = NSStackView(views: [display, NSView(), close, loadDisk, keep])
         buttons.translatesAutoresizingMaskIntoConstraints = false
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 780, height: 560))
-        for view in [header, scroll, buttons] { root.addSubview(view) }
+        let root = NSView(frame: NSRect(origin: .zero, size: RenderedComparison.sheetSize))
+        for view in [header, scroll, comparison, buttons] { root.addSubview(view) }
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
@@ -90,6 +99,10 @@ final class DiffSheet: NSViewController {
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            comparison.topAnchor.constraint(equalTo: scroll.topAnchor),
+            comparison.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            comparison.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            comparison.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             buttons.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 14),
             buttons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             buttons.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
@@ -98,7 +111,16 @@ final class DiffSheet: NSViewController {
             root.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
         ])
         view = root
-        preferredContentSize = NSSize(width: 780, height: 560)
+        preferredContentSize = root.frame.size
+    }
+
+    @objc private func displayChanged() {
+        let source = display.selectedSegment == 1
+        comparison.isHidden = source
+        scroll.isHidden = !source
+        if source && textView.string.isEmpty {
+            textView.textStorage?.setAttributedString(Self.render(lines, empty: disk == nil ? "（空文档）" : "没有差异"))
+        }
     }
 
     /// 差异渲染成带底色的等宽文字：左边是磁盘、编辑器里的行号，没变的行只留上下文。

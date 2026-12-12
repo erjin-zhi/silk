@@ -2,16 +2,44 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 
+/// 预览右键时的源码位置。无法唯一定位选区时保留「有选区」信息，避免误把全文发给模型。
+struct PreviewContext {
+    let line: Int
+    let selected: Bool
+    let range: NSRange?
+
+    init?(_ value: Any?, source: String) {
+        guard let info = value as? [String: Any], let line = info["line"] as? Int, line >= 0,
+              let selected = info["selected"] as? Bool else { return nil }
+        self.line = line
+        self.selected = selected
+        guard selected, let location = info["location"] as? Int, let length = info["length"] as? Int,
+              location >= 0, length > 0, location <= source.utf16.count - length else {
+            range = nil
+            return
+        }
+        // WebKit 的 UTF-16 边界可能落在一个表情或组合字符内部。提取原文和替换时必须使用同一范围。
+        let candidate = NSRange(location: location, length: length)
+        if let span = Range(candidate, in: source),
+           span.lowerBound.samePosition(in: source) != nil, span.upperBound.samePosition(in: source) != nil {
+            range = candidate
+        } else {
+            range = nil
+        }
+    }
+}
+
 /// 预览：一个常驻的 WKWebView。打字时只发新文本，网页里按块增量更新。
 @MainActor
 final class PreviewController: NSObject, WKNavigationDelegate {
-    let webView: WKWebView
+    let webView: PreviewWebView
 
     var onScroll: ((Double) -> Void)?
     var onClick: ((Int) -> Void)?
     var onLink: ((URL, String?) -> Void)?
 
-    private var ready = false
+    private(set) var ready = false
+    var onReady: (() -> Void)?
     private var pendingDocument: (text: String, base: URL, line: Double, hash: String?)?
     private var lastDocument: (text: String, base: URL)?
     private var mode: ViewMode = .read
@@ -43,6 +71,16 @@ final class PreviewController: NSObject, WKNavigationDelegate {
     }
 
     // MARK: - 给原生端用的接口
+
+    /// 只在用户选择原生菜单项后查询，网页消息本身不能触发编辑或发起 AI 请求。
+    func contextTarget(source: String, completion: @escaping (PreviewContext?) -> Void) {
+        guard ready else { return completion(nil) }
+        webView.callAsyncJavaScript(
+            "return silk.contextTarget(source)", arguments: ["source": source], in: nil, in: .page
+        ) { result in
+            completion(PreviewContext(try? result.get(), source: source))
+        }
+    }
 
     func setDocument(_ text: String, base: URL, line: Double = 0, hash: String? = nil) {
         lastDocument = (text, base)
@@ -238,7 +276,7 @@ final class PreviewController: NSObject, WKNavigationDelegate {
         }
     }
 
-    private static func baseURL(for directory: URL) -> String {
+    static func baseURL(for directory: URL) -> String {
         var components = URLComponents()
         components.scheme = "silk-file"
         components.host = ""
@@ -255,6 +293,7 @@ final class PreviewController: NSObject, WKNavigationDelegate {
             DebugHooks.log("预览页就绪")
             ready = true
             setMode(mode)
+            onReady?()
             if let doc = pendingDocument {
                 pendingDocument = nil
                 setDocument(doc.text, base: doc.base, line: doc.line, hash: doc.hash)
@@ -300,6 +339,13 @@ final class PreviewController: NSObject, WKNavigationDelegate {
 /// 预览用的 WKWebView。underPageBackgroundColor 设进去时就被换成了固定颜色，不会跟着系统深浅色变：
 /// 白天以浅色打开、晚上系统自动切到深色后，顶部工具栏下面那条还是浅色。所以外观一变就按新外观重设一次。
 final class PreviewWebView: WKWebView {
+    var onContextMenu: ((NSMenu) -> Void)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        onContextMenu?(menu)
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyBackground()

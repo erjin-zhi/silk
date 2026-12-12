@@ -71,6 +71,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     var onDirtyChange: ((Bool) -> Void)?
     var onModeChange: ((ViewMode) -> Void)?
     var onOpenLink: ((URL, String?) -> Void)?
+    var onPreviewRewrite: ((PreviewContext, String?) -> Void)?
     /// 文件被删除、保存失败等需要告诉窗口的状态变化。
     var onSessionChange: (() -> Void)?
 
@@ -154,6 +155,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         preview.onScroll = { [weak self] line in self?.previewDidScroll(line) }
         preview.onClick = { [weak self] line in self?.previewDidClick(line) }
         preview.onLink = { [weak self] url, wiki in self?.onOpenLink?(url, wiki) }
+        preview.webView.onContextMenu = { [weak self] menu in self?.addPreviewActions(to: menu) }
         preview.setZoom(zoom)
         banner.onPrimary = { [weak self] in self?.bannerPrimary() }
         banner.onSecondary = { [weak self] in self?.bannerSecondary() }
@@ -568,13 +570,79 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     /// 横幅上点了「比较」。
     var onCompare: (() -> Void)?
 
+    // MARK: - 预览右键
+
+    private var canEditDocument: Bool {
+        session != nil && editor.textView.isEditable && !isRewriting && !isComparing
+            && !leavePromptOpen && view.window?.attachedSheet == nil
+    }
+
+    private func addPreviewActions(to menu: NSMenu) {
+        guard mode != .source, canEditDocument else { return }
+        if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
+        if canRewrite, onPreviewRewrite != nil {
+            let ai = MainMenu.aiContextItem(config: store.config.ai)
+            for item in ai.submenu?.items ?? [] where !item.isSeparatorItem {
+                item.target = self
+                item.action = #selector(rewriteFromPreview(_:))
+            }
+            menu.insertItem(ai, at: 0)
+        }
+        let edit = NSMenuItem(title: "编辑", action: #selector(editFromPreview), keyEquivalent: "")
+        edit.target = self
+        menu.insertItem(edit, at: 0)
+    }
+
+    private func withPreviewContext(_ action: @escaping (DocumentViewController, PreviewContext) -> Void) {
+        guard mode != .source, canEditDocument, let session else { return }
+        let source = text
+        preview.contextTarget(source: source) { [weak self] context in
+            guard let self, self.mode != .source, self.canEditDocument, session === self.session else { return }
+            guard let context, self.text.utf8.elementsEqual(source.utf8) else {
+                return self.showPreviewIssue("预览内容已变化，请重新选择。")
+            }
+            action(self, context)
+        }
+    }
+
+    private func showPreviewIssue(_ message: String) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: window)
+    }
+
+    @objc private func editFromPreview() {
+        withPreviewContext { doc, context in
+            doc.setMode(.split)
+            if let range = context.range {
+                doc.editor.select(range)
+            } else {
+                doc.editor.moveCaret(toLine: context.line)
+            }
+            doc.focusEditor()
+        }
+    }
+
+    @objc private func rewriteFromPreview(_ sender: NSMenuItem) {
+        let direction = sender.representedObject as? String
+        withPreviewContext { doc, context in
+            guard !context.selected || context.range != nil else {
+                return doc.showPreviewIssue("无法准确定位选区，未发送内容。请在源码中选中文字后再试。")
+            }
+            if let direction, !doc.store.config.ai.actions.contains(where: { $0.name == direction }) { return }
+            doc.onPreviewRewrite?(context, direction)
+        }
+    }
+
     // MARK: - AI 改写
 
     struct RewriteTarget {
         let original: String
         let selection: Bool
         fileprivate let session: DocumentSession
-        fileprivate let range: NSRange
+        let range: NSRange
+        fileprivate let selectedRange: NSRange?
         fileprivate let id = UUID()
     }
 
@@ -582,28 +650,47 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     var isRewriting: Bool { rewriting != nil }
 
     var canRewrite: Bool {
-        guard session != nil, editor.textView.isEditable, !isRewriting, !isComparing,
-              !leavePromptOpen, view.window?.attachedSheet == nil else { return false }
-        return !AIPrompt(original: editor.string, selection: false).body.allSatisfy(\.isWhitespace)
+        canEditDocument && !AIPrompt(original: editor.string, selection: false).body.allSatisfy(\.isWhitespace)
     }
 
-    func beginRewrite() -> RewriteTarget? {
+    func beginRewrite(previewContext: PreviewContext? = nil) -> RewriteTarget? {
         guard canRewrite else { return nil }
-        return captureRewrite(selection: mode != .read && editor.textView.selectedRange().length > 0)
+        // 预览与左侧编辑器的选区彼此独立，右键预览时不应使用编辑器残留的选区。
+        let selection: NSRange?
+        if let previewContext {
+            guard !previewContext.selected || previewContext.range != nil else { return nil }
+            selection = previewContext.range
+        } else {
+            let range = editor.textView.selectedRange()
+            selection = mode != .read && range.length > 0 ? range : nil
+        }
+        return captureRewrite(selection: selection != nil, selectedRange: selection)
     }
 
     /// 切换范围时重新取原文，同时让上一次范围的生成结果失效。
     func rewriteTarget(selection: Bool) -> RewriteTarget? {
-        guard let rewriting, rewriting.session === session else { return nil }
-        return captureRewrite(selection: selection)
+        guard let rewriting, isCurrent(rewriting) else { return nil }
+        return captureRewrite(selection: selection, selectedRange: rewriting.selectedRange)
     }
 
-    private func captureRewrite(selection: Bool) -> RewriteTarget? {
-        guard let session, editor.textView.isEditable, !selection || mode != .read else { return nil }
+    var rewriteSelectionText: String {
+        guard let target = rewriting, let range = target.selectedRange else { return "" }
+        return target.selection ? target.original : (target.original as NSString).substring(with: range)
+    }
+
+    private func captureRewrite(selection: Bool, selectedRange: NSRange?) -> RewriteTarget? {
+        guard let session, editor.textView.isEditable else { return nil }
         let text = editor.string
-        let range = selection ? editor.textView.selectedRange() : NSRange(location: 0, length: text.utf16.count)
+        let range: NSRange
+        if selection {
+            guard let selectedRange else { return nil }
+            range = selectedRange
+        } else {
+            range = NSRange(location: 0, length: text.utf16.count)
+        }
         guard range.length > 0, let span = Range(range, in: text) else { return nil }
-        let target = RewriteTarget(original: String(text[span]), selection: selection, session: session, range: range)
+        let target = RewriteTarget(original: String(text[span]), selection: selection, session: session,
+                                   range: range, selectedRange: selectedRange)
         rewriting = target
         return target
     }

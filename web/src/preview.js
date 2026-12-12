@@ -1,6 +1,8 @@
 // 预览页：按块增量更新 DOM、滚动对照、和原生端通信。
 
 import { anchorBlockIndex, assignHeadingIds, renderBlocks, resetBlocks } from './markdown.js';
+import { sourceSelection } from './selection.js';
+import { renderComparison, setResultOnly } from './renderComparison.js';
 
 const root = document.getElementById('content');
 const base = document.getElementById('doc-base');
@@ -10,6 +12,8 @@ let current = [];
 let totalLines = 1;
 /** 当前文档全文，原生端只发改动的那一段过来。 */
 let text = '';
+let contextTarget = null;
+let pressedSelection = null;
 
 const post = (message) => window.webkit?.messageHandlers?.silk?.postMessage(message);
 
@@ -72,6 +76,8 @@ function patch(blocks) {
 }
 
 function render(source) {
+  contextTarget = null;
+  pressedSelection = null;
   text = source;
   const t0 = performance.now();
   const atBottom = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
@@ -358,7 +364,7 @@ darkQuery.addEventListener('change', () => {
   mermaidCache.clear();
   mermaidPromise.then((mermaid) => {
     initMermaid(mermaid);
-    renderMermaid(current, true);
+    renderMermaid([root], true);
   });
 });
 
@@ -630,6 +636,20 @@ function lineOf(node) {
   return blk._l + (el === blk ? 0 : Number(el.dataset.r));
 }
 
+// WebKit 会在右键按下后自动选中一个词。按下时先记住用户原本的选区，Control 单击同理。
+document.addEventListener('mousedown', (event) => {
+  const context = event.button === 2 || (event.button === 0 && event.ctrlKey);
+  pressedSelection = context ? sourceSelection(root, text) : null;
+});
+
+// 只记录这次右键的位置，菜单和操作交给原生端。弹菜单后 WebKit 可能已收起选区。
+document.addEventListener('contextmenu', (event) => {
+  contextTarget = null;
+  const line = lineOf(event.target) ?? Math.floor(yToLine(event.pageY));
+  contextTarget = { line, ...(pressedSelection ?? sourceSelection(root, text)) };
+  pressedSelection = null;
+});
+
 document.addEventListener('click', (event) => {
   const link = event.target.closest('a[href]');
   if (link) {
@@ -662,6 +682,24 @@ document.addEventListener('click', (event) => {
 // ---------- 给原生端调用的接口 ----------
 
 window.silk = {
+  // 对比页使用独立的 WebView。模型生成的内容未经确认，不向其中的远程地址发起请求。
+  showComparison(before, after, baseURL, titles, single) {
+    if (!root.classList.contains('comparison')) {
+      const policy = document.createElement('meta');
+      policy.httpEquiv = 'Content-Security-Policy';
+      policy.content = "img-src silk: silk-file: data: blob:; media-src silk-file:; form-action 'none'";
+      document.head.append(policy);
+    }
+    base.href = baseURL;
+    renderComparison(root, before, after, titles, single);
+    renderMermaid([root]);
+  },
+  showResultOnly(single) {
+    setResultOnly(root, single);
+  },
+  contextTarget(source) {
+    return source === text ? contextTarget : null;
+  },
   /** 换文件：清空重渲染，滚到指定行。 */
   setDocument(source, baseURL, line) {
     base.href = baseURL;

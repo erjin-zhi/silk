@@ -327,3 +327,85 @@ body[data-mode="split"] .blk { cursor: text; }
   .copy-btn { display: none; }
   .code-block, .callout, table, img { break-inside: avoid; }
 }
+
+/* 改写与磁盘版本对比。按内容块共享行高，左右只有一个滚动条。 */
+.markdown-body.comparison {
+  max-width: none;
+  padding: 0 0 28px;
+  font-size: 15px;
+  --before: light-dark(#c43940, #ff827f);
+  --after: light-dark(#158253, #57d79e);
+}
+.comparison:not(.result-only) {
+  min-height: 100vh;
+  background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat;
+}
+.comparison-header, .comparison-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.comparison-before { --change: var(--before); }
+.comparison-after { --change: var(--after); }
+.comparison-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  user-select: none;
+}
+.comparison-header > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 18px;
+  height: 39px;
+  background: color-mix(in srgb, var(--change) 5%, transparent);
+}
+.comparison-header > div::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--change);
+}
+.comparison-header .comparison-after { border-left: 1px solid var(--line); }
+.comparison-nav {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+.comparison-nav span { margin-right: 4px; }
+.comparison-nav button {
+  font: 15px -apple-system, sans-serif;
+  color: var(--text);
+  background: var(--fill);
+  border: 0;
+  border-radius: 5px;
+  width: 24px;
+  height: 23px;
+  cursor: pointer;
+}
+.comparison-nav button:hover { background: var(--fill-2); }
+.comparison-cell { padding: 8px 20px; overflow-wrap: anywhere; min-width: 0; }
+.comparison-cell > .blk { overflow-x: auto; }
+.long-comparison .comparison-row { content-visibility: auto; contain-intrinsic-size: auto 48px; }
+.comparison:not(.result-only) .comparison-change > :not(:empty) {
+  background-color: color-mix(in srgb, var(--change) 8%, transparent);
+  box-shadow: inset 3px 0 var(--change);
+}
+.comparison:not(.result-only) .comparison-word {
+  background-color: color-mix(in srgb, var(--change) 18%, transparent);
+  border-radius: 3px;
+}
+.comparison-empty { margin-top: 25vh; color: var(--text-2); text-align: center; }
+.markdown-body.comparison.result-only { padding: 18px 12px; max-width: 780px; font-size: 16px; }
+.result-only .comparison-header, .result-only .comparison-before, .result-only .comparison-after:empty { display: none; }
+.result-only .comparison-row { display: block; }

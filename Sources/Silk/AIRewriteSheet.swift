@@ -22,7 +22,8 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
     let host = NSTextField(labelWithString: "")
     let status = NSTextField(wrappingLabelWithString: "")
     let output = NSTextView()
-    let display = NSSegmentedControl(labels: ["差异", "结果"], trackingMode: .selectOne, target: nil, action: nil)
+    let display = NSSegmentedControl(labels: ["排版对比", "结果", "源码差异"], trackingMode: .selectOne, target: nil, action: nil)
+    let comparison = RenderedComparison(frame: .zero)
     private let scroll = NSScrollView()
     private let empty = NSStackView()
     private let longText = "文档较长，可能超出模型上下文或被截断，建议选中一部分再处理"
@@ -61,7 +62,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
     }
 
     override func loadView() {
-        let size = NSSize(width: 780, height: 560)
+        let size = RenderedComparison.sheetSize
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         let title = NSTextField(labelWithString: "AI 整理与改写")
         title.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -137,17 +138,19 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         empty.addArrangedSubview(note)
         empty.addArrangedSubview(NSButton(title: "打开配置文件", target: self, action: #selector(openConfig)))
         let buttons = NSStackView(views: [display, NSView(), cancelButton, copyButton, regenerate, primary])
-        for sub in [fields, scroll, empty, buttons] {
+        for sub in [fields, scroll, comparison, empty, buttons] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(sub)
         }
-        for sub in [fields, scroll, buttons] {
+        for sub in [fields, scroll, comparison, buttons] {
             sub.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20).isActive = true
             sub.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20).isActive = true
         }
         NSLayoutConstraint.activate([
             fields.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
             scroll.topAnchor.constraint(equalTo: fields.bottomAnchor, constant: 8),
+            comparison.topAnchor.constraint(equalTo: scroll.topAnchor),
+            comparison.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             empty.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -32),
@@ -230,7 +233,9 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         let ready = result != nil
         let needsModel = model == nil && !ready
         empty.isHidden = !needsModel
-        scroll.isHidden = needsModel
+        let formatted = ready && display.selectedSegment != 2
+        comparison.isHidden = !formatted
+        scroll.isHidden = needsModel || formatted
         provider.isEnabled = !running && model != nil
         host.stringValue = model.map { "将发送到 \($0.host)" } ?? ""
         host.toolTip = host.stringValue
@@ -249,7 +254,7 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
     private func updateScope() {
         scope.segmentCount = selectionAvailable ? 2 : 1
         if selectionAvailable {
-            let selected = document.selectedText
+            let selected = document.rewriteSelectionText
             let lines = LineDiff.split(selected).count - (selected.last?.isNewline == true ? 1 : 0)
             scope.setLabel("选中部分 \(lines) 行", forSegment: 0)
         }
@@ -317,6 +322,10 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
         remember()
         resetOutput()
         let prompt = self.prompt
+        // 选区只单独发送给模型。对比用生成开始时的本地全文，避免把片段当独立文档排版。
+        let original = document.text
+        let range = target.range
+        let base = document.fileURL?.deletingLastPathComponent() ?? .homeDirectory
         let request = prompt.request(action: actions.selected, style: styles.selected, extra: extra.stringValue)
         let warning = prompt.body.count > 60_000 ? longText + "。 " : ""
         status.stringValue = warning + (model.apiKey.hasPrefix("env:") ? "正在读取环境变量…" : "正在生成…")
@@ -344,10 +353,13 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
                     showError("模型没有返回内容")
                 } else {
                     self.truncated = truncated
-                    result = prompt.cleaned(raw)
+                    let final = prompt.cleaned(raw)
+                    result = final
                     status.stringValue = truncated ? "输出被截断，结果不完整。可以调大配置里的 max-tokens，或选中一部分再处理" : ""
+                    output.string = ""
                     display.selectedSegment = 0
-                    displayChanged()
+                    comparison.resultOnly = false
+                    comparison.show(.rewrite(original, range: range, result: final, base: base))
                     configChanged()
                 }
             } catch {
@@ -368,11 +380,13 @@ final class AIRewriteSheet: NSViewController, NSTextFieldDelegate {
 
     @objc private func displayChanged() {
         guard let result else { return }
-        let text = display.selectedSegment == 0
-            ? DiffSheet.render(LineDiff.lines(old: target.original, new: result))
-            : plain(result)
-        output.textStorage?.setAttributedString(text)
-        output.scrollToBeginningOfDocument(nil)
+        if display.selectedSegment == 2 {
+            output.textStorage?.setAttributedString(DiffSheet.render(LineDiff.lines(old: target.original, new: result)))
+            output.scrollToBeginningOfDocument(nil)
+        } else {
+            comparison.resultOnly = display.selectedSegment == 1
+        }
+        refresh()
     }
 
     @objc private func copyResult() {

@@ -113,6 +113,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         docView.onDirtyChange = { [weak self] dirty in self?.window?.isDocumentEdited = dirty }
         docView.onModeChange = { [weak self] mode in self?.updateModeControl(mode) }
         docView.onOpenLink = { [weak self] url, wiki in self?.openLink(url, wiki: wiki) }
+        docView.onPreviewRewrite = { [weak self] context, direction in
+            self?.presentRewrite(direction: direction, automatic: direction != nil, previewContext: context)
+        }
         docView.onCompare = { [weak self] in self?.compareWithDisk(nil) }
 
         workspace.onTreeChange = { [weak self] in self?.treeDidChange() }
@@ -414,9 +417,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         presentRewrite(direction: direction, automatic: true)
     }
 
-    func presentRewrite(direction: String? = nil, style: String? = nil, automatic: Bool = false) {
+    func presentRewrite(direction: String? = nil, style: String? = nil, automatic: Bool = false,
+                        previewContext: PreviewContext? = nil) {
         guard let window, window.attachedSheet == nil, let presenter = window.contentViewController,
-              let target = docView.beginRewrite() else { return }
+              let target = docView.beginRewrite(previewContext: previewContext) else { return }
         let sheet = AIRewriteSheet(document: docView, target: target, direction: direction,
                                    style: style, automatic: automatic)
         presenter.presentAsSheet(sheet)
@@ -429,7 +433,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         // 先记下比的是哪一份再弹表单：表单出现时窗口失去焦点，会走 windowDidResignKey 的自动保存；
         // 表单开着时也可能从 Finder 打开别的文件。选择只作用在这一份上。
         docView.beginComparing()
-        let sheet = DiffSheet(fileName: url.lastPathComponent, disk: docView.diskText(), mine: docView.text) { [weak self] choice in
+        let sheet = DiffSheet(fileName: url.lastPathComponent, disk: docView.diskText(), mine: docView.text,
+                              base: url.deletingLastPathComponent()) { [weak self] choice in
             self?.docView.finishComparing(choice)
         }
         window.contentViewController?.presentAsSheet(sheet)

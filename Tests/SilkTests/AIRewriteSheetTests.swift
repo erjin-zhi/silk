@@ -175,16 +175,24 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         defer { close(sheet, store) }
         try await waitFor { sheet.primary.title == "替换" }
         #expect(sheet.display.selectedSegment == 0)
-        #expect(sheet.output.string.contains("原文"))
-        #expect(sheet.output.string.contains("新的内容"))
-        #expect(!sheet.output.string.contains("不展示"))
+        #expect(!sheet.comparison.isHidden)
+        #expect(sheet.comparison.content?.before == "前文\n原文\n后文")
+        #expect(sheet.comparison.content?.after == "前文\n新的内容\n后文")
         #expect(sheet.copyButton.isEnabled && sheet.regenerate.isEnabled)
         #expect(doc.text == "前文\n原文\n后文")
         sheet.display.selectedSegment = 1
         _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
-        #expect(sheet.output.string == "新的内容")
+        #expect(sheet.comparison.resultOnly && !sheet.comparison.isHidden)
+        sheet.display.selectedSegment = 2
+        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
+        #expect(sheet.comparison.isHidden)
+        #expect(sheet.output.string.contains("原文"))
+        #expect(sheet.output.string.contains("新的内容"))
+        #expect(!sheet.output.string.contains("不展示"))
+        #expect(!sheet.output.string.contains("前文"))
         click(sheet.regenerate)
         try await waitFor { sheet.primary.title == "替换" && RewriteStream.count == 2 }
+        #expect(!sheet.comparison.isHidden && !sheet.comparison.resultOnly)
         click(sheet.primary)
         #expect(doc.text == "前文\n新的内容\n后文")
         #expect(doc.selectedText == "新的内容")

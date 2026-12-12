@@ -68,7 +68,7 @@ import Testing
         #expect(doc.text == "完成")
     }
 
-    @Test func readModeAlwaysUsesFullDocumentAndPreservesHeader() throws {
+    @Test func readModeIgnoresHiddenEditorSelectionAndPreservesHeader() throws {
         let dir = TempDir()
         let doc = controller(in: dir)
         let header = "---\ntitle: 测试\n---\n"
@@ -86,6 +86,91 @@ import Testing
         #expect(doc.text == header + "结果\n")
         #expect(doc.mode == .read)
         #expect(doc.isDirty)
+    }
+
+    @Test func previewMenuPreservesWebKitItemsAndTargetsTheCurrentDocument() throws {
+        func preview(in view: NSView) -> PreviewWebView? {
+            if let web = view as? PreviewWebView { return web }
+            for child in view.subviews {
+                if let match = preview(in: child) { return match }
+            }
+            return nil
+        }
+        let dir = TempDir()
+        let doc = controller(in: dir)
+        doc.open(dir.write("a.md", "正文"))
+        doc.onPreviewRewrite = { _, _ in }
+        let web = try #require(preview(in: doc.view))
+        let event = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        ))
+        for mode in [ViewMode.read, .split] {
+            doc.setMode(mode, remember: false)
+            let menu = NSMenu()
+            let copy = menu.addItem(withTitle: "拷贝", action: nil, keyEquivalent: "")
+            web.willOpenMenu(menu, with: event)
+            #expect(menu.items.first?.title == "编辑")
+            #expect(menu.items.first?.target === doc)
+            #expect(menu.items.last === copy)
+            let ai = try #require(menu.item(withTitle: "AI 改写")?.submenu)
+            #expect(ai.item(withTitle: "整理与改写…")?.target === doc)
+            let quick = try #require(ai.item(withTitle: "润色"))
+            #expect(quick.target === doc)
+            #expect(quick.representedObject as? String == "润色")
+        }
+        doc.beginComparing()
+        let blocked = NSMenu()
+        web.willOpenMenu(blocked, with: event)
+        #expect(blocked.items.isEmpty)
+        doc.finishComparing(.close)
+    }
+
+    @Test func previewSelectionSupportsScopeSwitchingAndReplacementInReadMode() throws {
+        let dir = TempDir()
+        let doc = controller(in: dir)
+        let original = "🌱 前文 **选中** 后文"
+        doc.open(dir.write("a.md", original))
+        doc.setMode(.read, remember: false)
+        let range = (original as NSString).range(of: "选中")
+        let context = try #require(PreviewContext([
+            "line": 0, "selected": true, "location": range.location, "length": range.length,
+        ], source: original))
+        let target = try #require(doc.beginRewrite(previewContext: context))
+        defer { doc.endRewrite() }
+        #expect(target.original == "选中")
+        #expect(doc.rewriteTarget(selection: false)?.original == original)
+        #expect(doc.rewriteSelectionText == "选中")
+        let back = try #require(doc.rewriteTarget(selection: true))
+        #expect(!doc.applyRewrite("过期", to: target, truncated: false))
+        #expect(doc.applyRewrite("改写", to: back, truncated: false))
+        #expect(doc.text == "🌱 前文 **改写** 后文")
+        #expect(doc.mode == .read)
+    }
+
+    @Test func unresolvedPreviewSelectionNeverSendsTheWholeDocument() throws {
+        let dir = TempDir()
+        let doc = controller(in: dir)
+        let original = "🌱 正文"
+        doc.open(dir.write("a.md", original))
+        doc.setMode(.split, remember: false)
+        let view = try #require(editor(in: doc.view))
+        view.setSelectedRange((original as NSString).range(of: "正文"))
+        for info: [String: Any] in [
+            ["line": 0, "selected": true],
+            ["line": 0, "selected": true, "location": 1, "length": 1],
+            ["line": 0, "selected": true, "location": Int.max, "length": 2],
+        ] {
+            let context = try #require(PreviewContext(info, source: original))
+            #expect(doc.beginRewrite(previewContext: context) == nil)
+            #expect(!doc.isRewriting)
+        }
+        let context = try #require(PreviewContext(["line": 0, "selected": false], source: original))
+        let target = try #require(doc.beginRewrite(previewContext: context))
+        defer { doc.endRewrite() }
+        #expect(!target.selection)
+        #expect(target.original == original)
+        #expect(doc.rewriteTarget(selection: true) == nil)
     }
 
     @Test(arguments: ["新内容", "短", "原内容与追加文字"])
