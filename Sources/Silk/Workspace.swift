@@ -45,9 +45,14 @@ enum MarkdownFiles {
     /// 而 resolvingSymlinksInPath 会把 /private 去掉，所以用 realpath。
     static func paths(_ paths: Set<String>, mention url: URL) -> Bool {
         if paths.contains(url.path) { return true }
-        guard let real = realpath(url.path, nil) else { return false }
+        guard let path = canonicalPath(of: url) else { return false }
+        return paths.contains(path)
+    }
+
+    static func canonicalPath(of url: URL) -> String? {
+        guard let real = realpath(url.path, nil) else { return nil }
         defer { free(real) }
-        return paths.contains(String(cString: real))
+        return String(cString: real)
     }
 
     /// 设默认打开方式时要改的类型：只管 .md 和 .markdown。系统每改一个类型都要弹框确认，
@@ -213,6 +218,10 @@ final class Workspace {
     }
 
     func contains(_ url: URL) -> Bool {
+        Self.contains(url, in: root)
+    }
+
+    static func contains(_ url: URL, in root: URL) -> Bool {
         url.standardizedFileURL.path.hasPrefix(root.path.hasSuffix("/") ? root.path : root.path + "/")
     }
 

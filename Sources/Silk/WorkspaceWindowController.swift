@@ -153,7 +153,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             }
             self.sidebar.select(url)
             self.updateTitle()
-            if recordRecent && !self.isDraft { self.recentItems?.note(url, isDirectory: false) }
+            if recordRecent && !self.isDraft {
+                self.recentItems?.note(url, isDirectory: false, workspaceRoot: self.workspace.root)
+            }
             self.quickOpenPanel.noteOpened(url)
             self.onStateChange?()
             then?()

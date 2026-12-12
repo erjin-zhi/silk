@@ -20,6 +20,66 @@ import Testing
         menu.performActionForItem(at: index)
     }
 
+    @Test func 从最近打开深层文件时恢复原工作区_再打开目录复用同一个窗口() throws {
+        let env = DraftAndLaunchTests.Env()
+        let root = env.dir.url.appending(path: "notes")
+        let file = env.dir.write("notes/a/b/c.md", "C")
+        let first = env.app()
+        first.open(root)
+        let original = try #require(first.windows.first)
+        original.openFile(file)
+        original.window?.close()
+
+        let second = env.app()
+        defer { second.windows.forEach { $0.window?.close() } }
+        try pick(file, in: second.recentItems.makeMenu())
+        let restored = try #require(second.windows.first)
+        #expect(restored.workspace.root.path == root.path)
+        #expect(restored.docView.fileURL?.path == file.path)
+        second.open(root)
+        #expect(second.windows.count == 1)
+    }
+
+    @Test func 父子工作区都开着时回到上次浏览文件的窗口() throws {
+        let env = DraftAndLaunchTests.Env()
+        let file = env.dir.write("notes/sub/c.md", "C")
+        let other = env.dir.write("notes/sub/d.md", "D")
+        let parent = env.dir.write("notes/README.md", "A")
+        let app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        app.open(parent)
+        app.open(file.deletingLastPathComponent())
+        let child = try #require(app.windows.last)
+        child.openFile(file)
+        child.openFile(other)
+        try pick(file, in: app.recentItems.makeMenu())
+        #expect(app.windows.count == 2)
+        #expect(app.windows.first?.docView.fileURL == parent)
+        #expect(child.docView.fileURL == file)
+    }
+
+    @Test func 同一文件的符号链接和真实路径只保留最后一次打开的路径() throws {
+        let env = DraftAndLaunchTests.Env()
+        let file = env.dir.write("notes/Plan.md", "A")
+        let link = env.dir.url.appending(path: "shortcut.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        let first = env.app()
+        first.recentItems.note(link, isDirectory: false)
+        let second = env.app()
+        second.recentItems.note(file, isDirectory: false)
+        let menu = second.recentItems.makeMenu()
+        #expect(paths(menu) == [file.path])
+        let otherCase = env.dir.url.appending(path: "notes/plan.md")
+        if FileManager.default.fileExists(atPath: otherCase.path) {
+            second.recentItems.note(otherCase, isDirectory: false)
+            #expect(paths(menu) == [otherCase.path])
+        } else {
+            env.dir.write("notes/plan.md", "B")
+            second.recentItems.note(otherCase, isDirectory: false)
+            #expect(paths(menu) == [otherCase.path, file.path])
+        }
+    }
+
     @Test func 文件夹与文件分别限量_再次打开置顶_同名文件显示各自的路径() throws {
         let env = DraftAndLaunchTests.Env()
         let recent = env.app().recentItems

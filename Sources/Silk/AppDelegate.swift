@@ -16,12 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// 旧版本只记最后打开的一个路径，第一次升级时用它恢复。
     private static let lastOpenedKey = "lastOpenedPath"
 
-    init(defaults: UserDefaults = .standard, drafts: DraftStore = .standard, systemRecents: NSDocumentController? = nil) {
+    init(defaults: UserDefaults = .standard, drafts: DraftStore = .standard, systemRecents: (any SystemRecentDocuments)? = nil) {
         self.defaults = defaults
         self.drafts = drafts
         recentItems = RecentItems(defaults: defaults, system: systemRecents)
         super.init()
-        recentItems.onOpen = { [weak self] url in self?.open(url) }
+        recentItems.onOpen = { [weak self] url, root in self?.open(url, preferredRoot: root) }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -195,24 +195,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    func open(_ url: URL, fragment: String? = nil) {
-        let url = url.standardizedFileURL
+    func open(_ url: URL, fragment: String? = nil, preferredRoot: URL? = nil) {
+        var url = url.standardizedFileURL
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             NSSound.beep()
             return
         }
 
-        // 草稿窗口不算工作区：别的文件不会开进草稿窗口里。
         let folder = isDirectory.boolValue
+        // 从系统导入的 URL 可能缺少目录末尾的斜杠，按磁盘实际类型打开并更新分组。
+        if url.hasDirectoryPath != folder { url = URL(fileURLWithPath: url.path, isDirectory: folder) }
+
+        let workspaces = windows.filter { !$0.isDraft }
+        let root: URL
+        let existing: WorkspaceWindowController?
+        if folder {
+            root = url
+            existing = workspaces.first { $0.workspace.root.path == url.path }
+        } else if let preferredRoot, Workspace.contains(url, in: preferredRoot) {
+            // 文件存在，包含它的上级目录也存在。已经在别的窗口显示时直接回到那个窗口。
+            root = preferredRoot
+            existing = workspaces.first { $0.docView.fileURL?.path == url.path }
+                ?? workspaces.first { $0.workspace.root.path == preferredRoot.path }
+        } else {
+            root = url.deletingLastPathComponent()
+            existing = workspaces.first { $0.workspace.contains(url) }
+        }
+
         let target: WorkspaceWindowController
-        if let existing = windows.first(where: {
-            !$0.isDraft && (folder ? $0.workspace.root.path == url.path : $0.workspace.contains(url))
-        }) {
+        if let existing {
             existing.showWindow(nil)
             target = existing
         } else {
-            target = makeWindow(root: folder ? url : url.deletingLastPathComponent())
+            target = makeWindow(root: root)
         }
 
         if folder {
