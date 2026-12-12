@@ -95,6 +95,12 @@ import Testing
         #expect(inBand.redComponent < 0.05 && inBand.blueComponent > 0.97)
         let afterBand = try #require(bandPixels.colorAt(x: 20, y: 380))
         #expect(afterBand.redComponent > 0.99 && afterBand.greenComponent > 0.99)
+
+        // 长文档超出离屏网页高度时不能出现占宽的滚动条，否则色带右侧会露出一条白边。
+        let long = document("<div class='blk blk-h'><h1>标题</h1></div><div style='height:3000px'></div>")
+        let longBand = try await ImageExport.render(html: long, template: band)
+        let edge = try #require(NSBitmapImageRep(cgImage: longBand).colorAt(x: longBand.width - 4, y: 100))
+        #expect(edge.redComponent < 0.6 && edge.blueComponent > 0.97)
     }
 
     @Test func longDocumentsStayWithinBitmapBudget() throws {

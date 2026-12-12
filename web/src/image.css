@@ -25,6 +25,11 @@
   --highlight: #ffecb8;
 }
 
+/* 长文档超出离屏网页高度时，接了鼠标的 Mac 会显示占宽的滚动条，正文因此变窄 17px，
+   右侧露出一条空白。导出页不需要滚动条。 */
+html { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+
 body {
   font-size: var(--font-size);
   line-height: var(--line-height);

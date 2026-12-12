@@ -24,6 +24,12 @@
   --success: #347944;
   --highlight: #ffecb8;
 }
+html {
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+}
 body {
   font-size: var(--font-size);
   line-height: var(--line-height);
