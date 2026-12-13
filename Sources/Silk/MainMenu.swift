@@ -22,7 +22,7 @@ enum MainMenu {
             .i("存储", #selector(W.saveDocument(_:)), "s", id: "save"), .i("与磁盘版本比较…", #selector(W.compareWithDisk(_:)), id: "compare-with-disk"),
             .i("在 Finder 中显示", #selector(W.revealInFinder(_:)), "r", [.command, .option], id: "reveal-in-finder"), .sep,
             .i("关闭窗口", #selector(NSWindow.performClose(_:)), "w", id: "close-window"), .sep,
-            .sub(build("导出", [.i("PDF…", #selector(W.exportPDF(_:)), "e", [.command, .shift], id: "export-pdf"), .i("图片…", #selector(W.exportImage(_:)), "e", [.command, .option], id: "export-image"), .i("HTML…", #selector(W.exportHTML(_:)), id: "export-html")])),
+            .sub(build("导出", [.i("PDF…", #selector(W.exportPDF(_:)), "e", [.command, .shift], id: "export-pdf"), .i("图片…", #selector(W.exportImage(_:)), "e", [.command, .option], id: "export-image"), .i("Word…", #selector(W.exportWord(_:)), "e", [.command, .control, .option], id: "export-word"), .i("HTML…", #selector(W.exportHTML(_:)), id: "export-html")])),
             .i("打印…", #selector(W.printDocument(_:)), "p", id: "print"),
         ])
         let edit = build("编辑", [

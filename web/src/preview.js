@@ -2,6 +2,7 @@ import { anchorBlockIndex, assignHeadingIds, highlightCode, renderBlocks, render
 import { deps } from './deps.js';
 import { sourceSelection } from './selection.js';
 import { renderComparison, setResultOnly } from './renderComparison.js';
+import { buildWordModel } from './word.js';
 
 const root = document.getElementById('content'), base = document.getElementById('doc-base');
 const post = (msg) => window.webkit?.messageHandlers?.silk?.postMessage(msg);
@@ -278,6 +279,7 @@ window.silk = {
   setDocument(source, baseURL, line) { base.href = baseURL; root.textContent = ''; current = []; live.clear(); highlighted = null; resetBlocks(); const stats = render(source); if (line) scrollToLine(line); else if (window.scrollY !== 0) window.scrollTo(0, 0); return stats; },
   update: render, edit: (start, removed, inserted) => render(text.slice(0, start) + inserted + text.slice(start + removed)),
   scrollToLine, scrollToId, materializeAll, timings, highlightLine, reveal, exportHTML, topLine: () => yToLine(window.scrollY),
+  async wordDocument(source) { const body = await exportHTML(source); return JSON.stringify({ html: body.html, model: buildWordModel(body.html, body.title) }); },
   setMode(mode) { document.body.dataset.mode = mode; if (mode !== 'split') { highlighted?.classList.remove('cursor-block'); highlighted = null; } },
 };
 post({ type: 'ready' });

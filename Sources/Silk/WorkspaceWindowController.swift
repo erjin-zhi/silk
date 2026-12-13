@@ -130,6 +130,31 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     @objc func exportImage(_ sender: Any?) { presentExportSheet { ImageExportSheet(html: $0, name: $1, directory: $2) } }
     @objc func exportPDF(_ sender: Any?) { presentExportSheet { PDFExportSheet(html: $0, name: $1, directory: $2) } }
 
+    @objc func exportWord(_ sender: Any?) {
+        guard canPreviewExport, let window, window.attachedSheet == nil else { return }
+        let dir = exportDirectory
+        chooseExportLocation("docx") { [weak self] url in
+            guard let self else { return }
+            self.docView.exportWord { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let payload):
+                    Task { @MainActor in
+                        do {
+                            let data = try await WordExport.data(for: payload, base: dir)
+                            try await Task.detached(priority: .userInitiated) { try data.write(to: url, options: .atomic) }.value
+                        } catch is CancellationError {
+                        } catch {
+                            self.showError(error)
+                        }
+                    }
+                case .failure(let error):
+                    self.showError(error)
+                }
+            }
+        }
+    }
+
     private func presentExportSheet(_ makeSheet: @escaping (String, String, URL?) -> NSViewController) {
         guard canPreviewExport, let window, window.attachedSheet == nil else { return }
         let file = docView.fileURL, name = exportName, dir = exportDirectory
@@ -217,7 +242,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         case #selector(saveDocument(_:)): item.title = isDraft ? "存储…" : "存储"; return isDraft || docView.isDirty
         case #selector(revealInFinder(_:)), #selector(findInFolder(_:)): return !isDraft
         case #selector(printDocument(_:)), #selector(exportHTML(_:)): return docView.fileURL != nil
-        case #selector(exportImage(_:)), #selector(exportPDF(_:)): return canPreviewExport
+        case #selector(exportImage(_:)), #selector(exportPDF(_:)), #selector(exportWord(_:)): return canPreviewExport
         case #selector(aiRewrite(_:)): return window?.attachedSheet == nil && rewritePopover == nil && docView.canRewrite
         case #selector(compareWithDisk(_:)): return !isDraft && docView.fileURL != nil
         case #selector(editorFontBigger(_:)): return docView.editorFontSize < DocumentViewController.editorFontSizeRange.upperBound

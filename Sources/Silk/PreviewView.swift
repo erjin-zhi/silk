@@ -141,6 +141,21 @@ final class PreviewController: NSObject, WKNavigationDelegate {
         }
     }
 
+    func exportWord(_ completion: @escaping (Result<WordExport.Payload, any Error>) -> Void) {
+        guard ready else { return completion(.failure(CocoaError(.featureUnsupported))) }
+        let latest = lastDocument?.text; if let latest { pendingUpdate = nil; sentText = latest as NSString }
+        webView.callAsyncJavaScript("return await silk.wordDocument(text)", arguments: ["text": latest ?? NSNull()], in: nil, in: .page) { result in
+            switch result {
+            case .success(let value):
+                guard let json = value as? String, let data = json.data(using: .utf8) else { return completion(.failure(CocoaError(.coderReadCorrupt))) }
+                do { completion(.success(try JSONDecoder().decode(WordExport.Payload.self, from: data))) }
+                catch { completion(.failure(error)) }
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
     private func call(_ body: String, _ arguments: [String: Any], completion: (() -> Void)? = nil) {
         webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { if case .failure(let e) = $0 { NSLog("Silk preview: \(e.localizedDescription)") }; completion?() }
     }

@@ -196,6 +196,10 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         preview.exportBody { completion($0.map { HTMLExport.document($0, fallbackTitle: fallback, destination: destination) }) }
     }
 
+    func exportWord(_ completion: @escaping (Result<WordExport.Payload, any Error>) -> Void) {
+        preview.exportWord(completion)
+    }
+
     func printDocument(toPDF pdf: URL? = nil, completion: ((Result<Bool, any Error>) -> Void)? = nil) {
         guard let window = view.window, printRenderer == nil else { return }
         exportHTML { [weak self] result in

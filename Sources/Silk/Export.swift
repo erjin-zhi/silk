@@ -8,12 +8,13 @@ enum HTMLExport {
     private struct StyleCache: Sendable { var styleMtime: Date?; var lightCSS: String?; var katexMtime: Date?; var fontsMtime: Date?; var katexCSS: String? }
     private static let styleCache = Mutex<[URL: StyleCache]>([:])
 
-    static func document(_ body: Body, fallbackTitle: String, resources: URL? = Resources.previewDirectory, destination: URL? = nil) -> String {
+    static func document(_ body: Body, fallbackTitle: String, resources: URL? = Resources.previewDirectory, destination: URL? = nil, embedFiles: Bool = true) -> String {
         let title = body.title.isEmpty ? fallbackTitle : body.title
         var styles: [String] = []
         if body.math, let resources, let katex = cachedCSS(in: resources, katex: true) { styles.append(katex) }
         if let resources, let css = cachedCSS(in: resources, katex: false) { styles.append(css) }
         styles.append(extraCSS)
+        let content = embedFiles ? embedLocalFiles(in: body.html, destination: destination) : body.html
         return """
         <!doctype html>
         <html lang="zh-CN">
@@ -24,7 +25,7 @@ enum HTMLExport {
         \(styles.map { "<style>\n\($0)\n</style>" }.joined(separator: "\n"))
         </head>
         <body data-mode="read"><main class="markdown-body">
-        \(embedLocalFiles(in: body.html, destination: destination))
+        \(content)
         </main></body>
         </html>
 
