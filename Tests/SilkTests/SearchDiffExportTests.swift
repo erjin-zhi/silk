@@ -56,6 +56,21 @@ import UniformTypeIdentifiers
         #expect(!result.truncated)
     }
 
+    @Test func probeAfterLimitAcrossBatches() {
+        let dir = TempDir()
+        let firstBatch = (0..<16).map { dir.write("f\($0).md", "x") }
+        let miss = dir.write("z0.md", "无关")
+        let hit = dir.write("z1.md", "x\nx")
+
+        let exact = FolderSearch.search("x", in: firstBatch + [miss], limit: 16)
+        #expect(exact.matches.count == 16)
+        #expect(!exact.truncated)
+
+        let overflow = FolderSearch.search("x", in: firstBatch + [miss, hit], limit: 16)
+        #expect(overflow.matches.count == 16)
+        #expect(overflow.truncated)
+    }
+
     @Test func emptyQueryFindsNothing() {
         let dir = TempDir()
         let file = dir.write("a.md", "abc")

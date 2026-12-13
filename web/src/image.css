@@ -1,249 +1,71 @@
-/* 图片和 PDF 导出共用。模板可调整颜色、排版和页边距，默认值即素白模板。 */
 :root {
-  --font-size: 19px;
-  --line-height: 1.78;
-  --padding: 52px;
-  --text: #28292b;
-  --heading: #151618;
-  --text-2: #55595d;
-  --accent: #54585c;
-  --link: #26698a;
-  --line: #dedfe1;
-  --fill: #f6f6f6;
-  --fill-2: color-mix(in srgb, var(--text) 5%, var(--fill));
-  --paper: #fff;
-  --frame-start: #dce3e8;
-  --frame-middle: #f2f4f6;
-  --frame-end: #d4dde5;
-  --bg: var(--paper);
-  --note: #3377a2;
-  --tip: #28836c;
-  --warning: #aa650f;
-  --important: #7956ab;
-  --caution: #ba4f46;
-  --success: #347944;
-  --highlight: #ffecb8;
+  --font-size: 19px; --line-height: 1.78; --padding: 52px;
+  --text: #28292b; --heading: #151618; --text-2: #55595d; --accent: #54585c; --link: #26698a;
+  --line: #dedfe1; --fill: #f6f6f6; --fill-2: color-mix(in srgb, var(--text) 5%, var(--fill));
+  --paper: #fff; --frame-start: #dce3e8; --frame-middle: #f2f4f6; --frame-end: #d4dde5; --bg: var(--paper);
+  --note: #3377a2; --tip: #28836c; --warning: #aa650f; --important: #7956ab; --caution: #ba4f46; --success: #347944; --highlight: #ffecb8;
 }
-
-/* 长文档超出离屏网页高度时，接了鼠标的 Mac 会显示占宽的滚动条，正文因此变窄 17px，
-   右侧露出一条空白。导出页不需要滚动条。 */
-html { scrollbar-width: none; }
-::-webkit-scrollbar { display: none; }
-
-body {
-  font-size: var(--font-size);
-  line-height: var(--line-height);
-  overflow-wrap: anywhere;
-  background: var(--paper);
-}
+html { scrollbar-width: none; } ::-webkit-scrollbar { display: none; }
+body { font-size: var(--font-size); line-height: var(--line-height); overflow-wrap: anywhere; background: var(--paper); }
 .markdown-body { padding: 50px var(--padding); background: var(--paper); }
+.blk, .virtual .blk:nth-child(n+30) { content-visibility: visible; contain: none; }
 
-[data-layout="card"] body {
-  padding: 30px;
-  background: linear-gradient(140deg, var(--frame-start), var(--frame-middle) 48%, var(--frame-end));
-}
-[data-layout="card"] .markdown-body {
-  padding-block: 56px 52px;
-  border-radius: 20px;
-  box-shadow: 0 2px 4px #1c36430a, 0 10px 24px #2943531c;
-}
-[data-art="mist"] .markdown-body {
-  background: url('./mist.svg') top right / 338px auto no-repeat, var(--paper);
-}
-[data-art="hills"] .markdown-body {
-  background: url('./paper.svg') top right / 265px auto no-repeat, var(--paper);
-  border-radius: 6px;
-}
-:is([data-art="mist"], [data-art="hills"]) .markdown-body:has(> .blk:first-child > :is(details, table, .code-block, .callout)) {
-  padding-top: 88px;
-}
-/* 品牌色带：纸面顶部一条强调色渐变，右上角一枚浅色圆点做层次，不放文字和标识。
-   WebKit 生成 PDF 时半透明渐变会画成整片黑色，这里只用不透明颜色。 */
+[data-layout="card"] body { padding: 30px; background: linear-gradient(140deg, var(--frame-start), var(--frame-middle) 48%, var(--frame-end)); }
+[data-layout="card"] .markdown-body { padding-block: 56px 52px; border-radius: 20px; box-shadow: 0 2px 4px #1c36430a, 0 10px 24px #2943531c; }
+[data-art="mist"] .markdown-body { background: url('./mist.svg') top right / 338px auto no-repeat, var(--paper); }
+[data-art="hills"] .markdown-body { background: url('./paper.svg') top right / 265px auto no-repeat, var(--paper); border-radius: 6px; }
+:is([data-art="mist"], [data-art="hills"]) .markdown-body:has(> .blk:first-child > :is(details, table, .code-block, .callout)) { padding-top: 88px; }
+
 [data-art="band"] .markdown-body { position: relative; overflow: hidden; padding-top: 156px; }
-[data-art="band"] .markdown-body::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 108px;
-  background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white));
-}
-[data-art="band"] .markdown-body::after {
-  content: "";
-  position: absolute;
-  top: -122px;
-  right: 6%;
-  width: 184px;
-  height: 184px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 52%, white);
-}
+[data-art="band"] .markdown-body::before { content: ""; position: absolute; inset: 0 0 auto; height: 108px; background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white)); }
+[data-art="band"] .markdown-body::after, [data-art="band"] .markdown-body > .blk:first-of-type:has(> h1)::before { content: ""; position: absolute; top: -122px; right: 6%; width: 184px; height: 184px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 52%, white); }
 [data-art="band"] .markdown-body > .blk:first-child { margin-top: 0; }
-
-/* 文档以一级标题开头时，标题直接写在色带里，不再在色带下面留一段空白。
-   色带由标题块自己铺满，高度随标题行数变化；圆点也跟着移进来，压在文字下面。 */
 [data-art="band"] .markdown-body:has(> .blk:first-of-type > h1) { padding-top: 0; }
-[data-art="band"] .markdown-body:has(> .blk:first-of-type > h1)::before,
-[data-art="band"] .markdown-body:has(> .blk:first-of-type > h1)::after { display: none; }
-[data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  min-height: 172px;
-  margin: 0 calc(-1 * var(--padding));
-  padding: 40px var(--padding) 34px;
-  background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white));
-}
-[data-art="band"] .markdown-body > .blk:first-of-type:has(> h1)::before {
-  content: "";
-  position: absolute;
-  top: -122px;
-  right: 6%;
-  width: 184px;
-  height: 184px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 52%, white);
-}
-[data-art="band"] .blk:first-of-type > h1 {
-  position: relative;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  color: #fff;
-  text-wrap: pretty;
-}
+[data-art="band"] .markdown-body:has(> .blk:first-of-type > h1)::before, [data-art="band"] .markdown-body:has(> .blk:first-of-type > h1)::after { display: none; }
+[data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) { position: relative; display: flex; align-items: flex-end; min-height: 172px; margin: 0 calc(-1 * var(--padding)); padding: 40px var(--padding) 34px; background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white)); }
+[data-art="band"] .blk:first-of-type > h1 { position: relative; margin: 0; padding: 0; border: 0; color: #fff; text-wrap: pretty; }
 [data-art="band"] .blk:first-of-type > h1::after { display: none; }
 [data-art="band"] .blk:first-of-type:has(> .image-header) > h1 { padding-right: 168px; }
 [data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) + .blk { margin-top: 40px; }
 .blk > .image-header { top: auto; bottom: -26px; }
-
-/* 顶部贴纸靠右，跨过色带下沿，正文整体下移让开，不压住标题。 */
 .markdown-body:has(> .image-header) { position: relative; padding-top: 188px; }
-.image-header {
-  position: absolute;
-  z-index: 1;
-  top: 22px;
-  right: calc(var(--padding) - 10px);
-  width: 148px;
-  height: 148px;
-}
+.image-header { position: absolute; z-index: 1; top: 22px; right: calc(var(--padding) - 10px); width: 148px; height: 148px; }
 .image-header img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; }
 
-[data-font="serif"] :is(h1, h2, h3, blockquote) {
-  font-family: Georgia, "Songti SC", "STSong", serif;
-  letter-spacing: 0.025em;
-}
-
+[data-font="serif"] :is(h1, h2, h3, blockquote) { font-family: Georgia, "Songti SC", "STSong", serif; letter-spacing: 0.025em; }
 h1, h2, h3, h4, strong { color: var(--heading); }
-h1 { font-size: 1.88em; line-height: 1.35; }
-h2 { font-size: 1.35em; border: 0; padding: 0; }
-h3 { font-size: 1.14em; }
-.blk.blk-h { margin-top: 1.65em; }
-.blk-h + .blk { margin-top: 0.68em; }
-.blk:has(> h1) + .blk { margin-top: 1.12em; }
-[data-layout="card"] .blk:has(> h1):not(:last-child) h1::after {
-  content: "";
-  display: block;
-  margin-top: 19px;
-  width: 42px;
-  height: 3px;
-  background: var(--accent);
-  border-radius: 2px;
-}
+h1 { font-size: 1.88em; line-height: 1.35; } h2 { font-size: 1.35em; border: 0; padding: 0; } h3 { font-size: 1.14em; }
+.blk.blk-h { margin-top: 1.65em; } .blk-h + .blk { margin-top: 0.68em; } .blk:has(> h1) + .blk { margin-top: 1.12em; }
+[data-layout="card"] .blk:has(> h1):not(:last-child) h1::after { content: ""; display: block; margin-top: 19px; width: 42px; height: 3px; background: var(--accent); border-radius: 2px; }
 
 li::marker, code { color: var(--accent); }
-.task-list-item-checkbox {
-  appearance: none;
-  width: 0.93em;
-  height: 0.93em;
-  font: inherit;
-  border: 1.5px solid var(--text-2);
-  border-radius: 4px;
-  opacity: 1;
-}
+.task-list-item-checkbox { appearance: none; width: 0.93em; height: 0.93em; font: inherit; border: 1.5px solid var(--text-2); border-radius: 4px; opacity: 1; }
 .task-list-item-checkbox:checked { border-color: var(--accent); background: var(--accent); }
-.task-list-item-checkbox:checked::before {
-  content: "";
-  display: block;
-  width: 29%;
-  height: 58%;
-  margin: 5% auto;
-  border: solid white;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
+.task-list-item-checkbox:checked::before { content: ""; display: block; width: 29%; height: 58%; margin: 5% auto; border: solid white; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 mark { background: linear-gradient(var(--highlight), var(--highlight)) bottom / 100% 48% no-repeat; }
-blockquote {
-  padding: 0.06em 0 0.06em 1em;
-  border-color: var(--accent);
-}
-blockquote > :last-child { margin-bottom: 0; }
-summary { list-style: none; }
-summary::-webkit-details-marker, summary.callout-title::after { display: none; }
+blockquote { padding: 0.06em 0 0.06em 1em; border-color: var(--accent); } blockquote > :last-child { margin-bottom: 0; }
+summary { list-style: none; } summary::-webkit-details-marker, summary.callout-title::after { display: none; }
 
-pre, .katex-display { overflow: visible; }
-pre { font-size: 0.8em; white-space: pre-wrap; overflow-wrap: anywhere; }
-pre code { color: inherit; line-height: inherit; }
+pre, .katex-display { overflow: visible; } pre { font-size: 0.8em; white-space: pre-wrap; overflow-wrap: anywhere; } pre code { color: inherit; line-height: inherit; }
 .code-head { height: 36px; font: 500 13px var(--mono); color: var(--accent); }
-.code-block, .callout { border-radius: 10px; }
-.callout { padding: 12px 18px; }
+.code-block, .callout { border-radius: 10px; } .callout { padding: 12px 18px; }
 table { display: table; width: 100%; overflow: visible; font-size: 0.9em; }
-th, td { padding: 9px 12px; border-width: 0 0 1px; min-width: 5.5em; }
-th { color: var(--heading); }
-tr:nth-child(2n) td { background: transparent; }
-.katex-display { text-align: center; }
-img { height: auto; }
+th, td { padding: 9px 12px; border-width: 0 0 1px; min-width: 5.5em; } th { color: var(--heading); } tr:nth-child(2n) td { background: transparent; }
+.katex-display { text-align: center; } img { height: auto; }
 
-/* 汇报以内容为主，按正文的数值对齐方式排列表格。 */
-[data-layout="report"] h1 {
-  font-size: 1.82em;
-  padding-bottom: 0.52em;
-  border-bottom: 2px solid var(--accent);
-}
-[data-layout="report"] h2 { font-size: 1.28em; color: var(--accent); }
-[data-layout="report"] th { color: var(--accent); font-weight: 650; }
-[data-layout="report"] blockquote {
-  background: var(--fill);
-  padding: 0.68em 1em;
-  color: var(--text);
-}
-[data-layout="report"] strong { font-variant-numeric: tabular-nums; }
-
-/* 贴纸独占页尾，保持完整比例，不覆盖最后一段文字。 */
+[data-layout="report"] h1 { font-size: 1.82em; padding-bottom: 0.52em; border-bottom: 2px solid var(--accent); }
+[data-layout="report"] h2 { font-size: 1.28em; color: var(--accent); } [data-layout="report"] th { color: var(--accent); font-weight: 650; }
+[data-layout="report"] blockquote { background: var(--fill); padding: 0.68em 1em; color: var(--text); } [data-layout="report"] strong { font-variant-numeric: tabular-nums; }
 .markdown-body:has(> .image-footer) { padding-bottom: 24px; }
-.image-footer {
-  margin-top: 24px;
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-}
-.image-footer::before {
-  content: "";
-  flex: 1;
-  height: 2px;
-  background: var(--accent);
-}
-.image-footer img {
-  width: 88px;
-  height: 88px;
-  object-fit: contain;
-  border-radius: 0;
-}
+.image-footer { margin-top: 24px; display: flex; align-items: flex-end; gap: 12px; }
+.image-footer::before { content: ""; flex: 1; height: 2px; background: var(--accent); }
+.image-footer img { width: 88px; height: 88px; object-fit: contain; border-radius: 0; }
 
-/* A4 页边距由打印器设置。去掉长图外框，保留正文开头的装饰和贴纸空间。 */
 @media print {
   [data-layout="card"] body { padding: 0; background: var(--paper); }
-  [data-layout] .markdown-body {
-    padding-inline: 0;
-    padding-bottom: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
+  [data-layout] .markdown-body { padding-inline: 0; padding-bottom: 0; border-radius: 0; box-shadow: none; }
   [data-art="none"] .markdown-body:not(:has(> .image-header)) { padding-top: 0; }
-  /* 长图的色带向两侧延伸到纸边，分页时正文已经没有左右内边距。 */
   [data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) { margin-inline: 0; }
-
-  table { break-inside: auto; }
-  tr, pre, .code-block, .blk-h, .print-group, .image-footer { break-inside: avoid; }
-  .blk.print-group:has(> .blk-h) { margin-top: 1.65em; }
-  .image-footer { break-before: avoid; }
+  table { break-inside: auto; } tr, pre, .code-block, .blk-h, .print-group, .image-footer { break-inside: avoid; }
+  .blk.print-group:has(> .blk-h) { margin-top: 1.65em; } .image-footer { break-before: avoid; }
 }

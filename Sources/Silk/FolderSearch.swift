@@ -1,99 +1,83 @@
 import Foundation
 
-/// 文件夹全文搜索：在一批 Markdown 文件里找一段文字，不分大小写、全半角。不碰界面，可以在后台跑。
 enum FolderSearch {
-    struct Match: Sendable, Equatable {
-        let url: URL
-        /// 第几行，从 0 开始（和编辑器、预览的行号一致）。
-        let line: Int
-        /// 命中的文字在全文里的位置（UTF-16）。
-        let range: NSRange
-        /// 给列表显示的那一行（太长时截掉命中处之前的一部分）。
-        let snippet: String
-        /// 命中的文字在 snippet 里的位置。
-        let highlight: NSRange
-    }
-
-    struct Result: Sendable {
-        var matches: [Match] = []
-        var fileCount = 0
-        /// 结果太多，有命中没列出来（总数到顶，或某个文件超过了单个文件的上限）。
-        /// 这时 matches.count、fileCount 都只是列出来的部分，不是实际总数。
-        var truncated = false
-    }
-
+    struct Match: Sendable, Equatable { let url: URL, line: Int, range: NSRange, snippet: String, highlight: NSRange }
+    struct Result: Sendable { var matches: [Match] = [], fileCount = 0, truncated = false }
     static let options: NSString.CompareOptions = [.caseInsensitive, .widthInsensitive]
+    private struct Box<T>: @unchecked Sendable { let value: T; init(_ v: T) { value = v } }
 
-    /// 在 files 里找 query。一个文件最多列 perFile 处，总共最多 limit 处；isCancelled 返回 true 时尽快停下。
-    static func search(
-        _ query: String, in files: [URL], limit: Int = 1000, perFile: Int = 200,
-        isCancelled: () -> Bool = { false }
-    ) -> Result {
-        var result = Result()
-        let query = query.trimmingCharacters(in: .newlines)
-        guard !query.isEmpty else { return result }
-        for url in files {
+    static func search(_ query: String, in files: [URL], limit: Int = 1000, perFile: Int = 200, isCancelled: @Sendable () -> Bool = { false }) -> Result {
+        var result = Result(); let query = query.trimmingCharacters(in: .newlines)
+        guard !query.isEmpty, !files.isEmpty else { return result }
+        let asciiNeedle: [UInt8]? = query.utf8.allSatisfy { $0 < 0x80 } ? query.utf8.map { ($0 >= 0x41 && $0 <= 0x5A) ? $0 | 0x20 : $0 } : nil
+        let perCap = min(perFile, limit) + 1
+        let searchOne: @Sendable (URL, Int) -> [Match] = { url, cap in
+            guard ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) <= 20 << 20, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+            if let needle = asciiNeedle, !mightMatchASCII(data, needle: needle) { return [] }
+            return matches(of: query, in: TextFile.decode(data).text, url: url, max: cap)
+        }
+        let batchSize = 16
+        for start in stride(from: 0, to: files.count, by: batchSize) {
             if isCancelled() { break }
-            // 太大的不是给人看的 Markdown（日志、导出的数据），不进去找。
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-            guard size <= 20 << 20, let text = try? TextFile.read(url).text else { continue }
-            // 多找一处：找到的比要的多，就说明这里还有没列出来的。
-            let wanted = min(perFile, limit - result.matches.count)
-            let found = matches(of: query, in: text, url: url, max: wanted + 1)
-            if found.count > wanted { result.truncated = true }
-            let kept = found.prefix(wanted)
-            if !kept.isEmpty {
-                result.fileCount += 1
-                result.matches += kept
+            let end = min(start + batchSize, files.count), count = end - start, cap = result.matches.count >= limit ? 1 : perCap
+            let batchHits: [[Match]]
+            if count >= 4 {
+                let slots = UnsafeMutableBufferPointer<[Match]>.allocate(capacity: count); slots.initialize(repeating: [])
+                defer { slots.deinitialize(); slots.deallocate() }
+                let box = Box(slots)
+                DispatchQueue.concurrentPerform(iterations: count) { i in if !isCancelled() { box.value[i] = searchOne(files[start + i], cap) } }
+                batchHits = Array(slots)
+            } else { batchHits = (start..<end).map { isCancelled() ? [] : searchOne(files[$0], cap) } }
+
+            for found in batchHits {
+                if isCancelled() { return result }
+                let wanted = min(perFile, limit - result.matches.count)
+                if found.count > wanted { result.truncated = true }
+                let kept = found.prefix(wanted); if !kept.isEmpty { result.fileCount += 1; result.matches += kept }
+                if result.truncated, result.matches.count >= limit { return result }
             }
-            // 总数到顶了，后面的文件不用再看。
-            if result.truncated, result.matches.count >= limit { break }
         }
         return result
     }
 
-    /// 一篇文字里的命中处。
+    private static func mightMatchASCII(_ data: Data, needle: [UInt8]) -> Bool {
+        let m = needle.count; guard m > 0, data.count >= m else { return false }
+        return data.withUnsafeBytes { raw in
+            let b = raw.bindMemory(to: UInt8.self), n = b.count, first = needle[0]
+            for i in 0..<n {
+                let c = b[i]; if c >= 0x80 || c == 0 { return true }
+                if ((c >= 0x41 && c <= 0x5A) ? c | 0x20 : c) == first && i + m <= n {
+                    var ok = true
+                    for j in 1..<m {
+                        let d = b[i + j]; if d >= 0x80 || d == 0 { return true }
+                        if ((d >= 0x41 && d <= 0x5A) ? d | 0x20 : d) != needle[j] { ok = false; break }
+                    }
+                    if ok { return true }
+                }
+            }
+            return false
+        }
+    }
+
     static func matches(of query: String, in text: String, url: URL, max: Int = .max) -> [Match] {
-        let ns = text as NSString
-        var lines: LineIndex?
-        var found: [Match] = []
-        var location = 0
-        while location < ns.length, found.count < max {
-            let range = ns.range(of: query, options: options, range: NSRange(location: location, length: ns.length - location))
+        let ns = text as NSString; var lines: LineIndex?, found: [Match] = [], loc = 0
+        while loc < ns.length, found.count < max {
+            let range = ns.range(of: query, options: options, range: NSRange(location: loc, length: ns.length - loc))
             guard range.location != NSNotFound, range.length > 0 else { break }
             if lines == nil { lines = LineIndex(ns) }
-            let line = lines!.line(at: range.location)
-            let lineRange = lines!.range(ofLine: line)
-            let (snippet, highlight) = makeSnippet(ns, line: lineRange, match: range)
-            found.append(Match(url: url, line: line, range: range, snippet: snippet, highlight: highlight))
-            location = NSMaxRange(range)
+            let line = lines!.line(at: range.location), (snippet, highlight) = makeSnippet(ns, line: lines!.range(ofLine: line), match: range)
+            found.append(Match(url: url, line: line, range: range, snippet: snippet, highlight: highlight)); loc = NSMaxRange(range)
         }
         return found
     }
 
-    /// 命中所在的那一行，去掉行首空白；命中太靠后时，前面只留一小段，保证列表里看得到命中的字。
     private static func makeSnippet(_ text: NSString, line: NSRange, match: NSRange) -> (String, NSRange) {
-        var start = line.location
-        let end = NSMaxRange(line)
-        while start < match.location, let scalar = UnicodeScalar(text.character(at: start)),
-              CharacterSet.whitespaces.contains(scalar) {
-            start += 1
-        }
-        var prefix = ""
-        let lead = 24
-        if match.location - start > lead {
-            start = match.location - lead
-            // 不要从一个字（代理对）中间切开。
-            if CFStringIsSurrogateLowCharacter(text.character(at: start)) { start -= 1 }
-            prefix = "…"
-        }
-        // 太长的行只留前面一段，列表里一行也显示不下。
-        let length = min(end - start, 400)
-        var snippet = prefix + text.substring(with: NSRange(location: start, length: max(0, length)))
-        snippet = snippet.replacingOccurrences(of: "\t", with: " ")
+        var start = line.location, prefix = ""; let end = NSMaxRange(line)
+        while start < match.location, let s = UnicodeScalar(text.character(at: start)), CharacterSet.whitespaces.contains(s) { start += 1 }
+        if match.location - start > 24 { start = match.location - 24; if CFStringIsSurrogateLowCharacter(text.character(at: start)) { start -= 1 }; prefix = "…" }
+        var snippet = (prefix + text.substring(with: NSRange(location: start, length: max(0, min(end - start, 400))))).replacingOccurrences(of: "\t", with: " ")
         if snippet.hasSuffix("\r") { snippet.removeLast() }
         let offset = (prefix as NSString).length + match.location - start
-        let visible = max(0, min(match.length, (snippet as NSString).length - offset))
-        return (snippet, NSRange(location: offset, length: visible))
+        return (snippet, NSRange(location: offset, length: max(0, min(match.length, (snippet as NSString).length - offset))))
     }
 }

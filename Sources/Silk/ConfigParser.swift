@@ -1,273 +1,166 @@
 import Foundation
 
-struct ConfigLocation: Equatable, Sendable {
-    var file: URL?
-    var line: Int
+struct ConfigLocation: Equatable, Sendable { var file: URL?; var line: Int; func issue(_ m: String) -> ConfigIssue { ConfigIssue(location: self, message: m) } }
+struct ConfigIssue: Equatable, Sendable { var location: ConfigLocation; var message: String }
+enum ConfigValue: Equatable, Sendable { case string(String), strings([String]), integer(Int), decimal(Double), bool(Bool) }
+struct ConfigField: Equatable, Sendable { var value: ConfigValue; var location: ConfigLocation }
+struct ConfigTable: Equatable, Sendable { var name: String; var array: Bool; var location: ConfigLocation; var fields: [String: ConfigField] = [:] }
+struct ParsedConfig: Equatable, Sendable { var tables: [ConfigTable] = []; var issues: [ConfigIssue] = []; var fatal = false }
 
-    func issue(_ message: String) -> ConfigIssue {
-        ConfigIssue(location: self, message: message)
-    }
-}
-
-struct ConfigIssue: Equatable, Sendable {
-    var location: ConfigLocation
-    var message: String
-}
-
-enum ConfigValue: Equatable, Sendable {
-    case string(String), strings([String]), integer(Int), decimal(Double), bool(Bool)
-}
-
-struct ConfigField: Equatable, Sendable {
-    var value: ConfigValue
-    var location: ConfigLocation
-}
-
-struct ConfigTable: Equatable, Sendable {
-    var name: String
-    var array: Bool
-    var location: ConfigLocation
-    var fields: [String: ConfigField] = [:]
-}
-
-struct ParsedConfig: Equatable, Sendable {
-    var tables: [ConfigTable] = []
-    var issues: [ConfigIssue] = []
-    var fatal = false
-}
-
-/// 只接受 Silk 用到的 TOML 子集。按 Unicode 标量扫描，避免组合字符影响引号和换行的判断。
 struct ConfigParser {
-    static func parse(_ text: String, file: URL? = nil) -> ParsedConfig {
-        var parser = ConfigParser(input: ArraySlice(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars))
-        return parser.read(file: file)
-    }
+    static func parse(_ text: String, file: URL? = nil) -> ParsedConfig { var p = ConfigParser(src: text.unicodeScalars); return p.read(file: file) }
+    private let src: String.UnicodeScalarView
+    private var i: String.UnicodeScalarView.Index, line = 1
+    private init(src: String.UnicodeScalarView) { self.src = src; self.i = src.startIndex }
+    private var cur: Unicode.Scalar? { i < src.endIndex ? src[i] : nil }
+    private var isCRLF: Bool { cur == "\r" && { let n = src.index(after: i); return n < src.endIndex && src[n] == "\n" }() }
+    private var atNewline: Bool { cur == "\n" || isCRLF }
+    private enum Problem: Error { case invalid(String), unclosed; static let unsupported = Problem.invalid("暂不支持这种写法") }
 
-    private var input: ArraySlice<Unicode.Scalar>
-    private var line = 1
-
-    private enum Problem: Error {
-        case invalid(String)
-        case unclosed
-        static let unsupported = Problem.invalid("暂不支持这种写法")
+    private mutating func takeNewline() -> Bool {
+        if isCRLF { i = src.index(after: src.index(after: i)); line += 1; return true }
+        if cur == "\n" { i = src.index(after: i); line += 1; return true }
+        return false
     }
+    private mutating func take(_ s: Unicode.Scalar) -> Bool {
+        if s == "\n" { return takeNewline() }
+        guard cur == s else { return false }; i = src.index(after: i); return true
+    }
+    private mutating func takeDouble(_ q: Unicode.Scalar) -> Bool {
+        guard cur == q else { return false }; let n = src.index(after: i)
+        guard n < src.endIndex && src[n] == q else { return false }; i = src.index(after: n); return true
+    }
+    private mutating func spaces() { while cur == " " || cur == "\t" { i = src.index(after: i) } }
+    private func isControl(_ s: Unicode.Scalar) -> Bool { (s.value < 32 && s != "\t") || s.value == 127 }
 
     private mutating func read(file: URL?) -> ParsedConfig {
         _ = take("\u{FEFF}")
-        let root = ConfigTable(name: "", array: false, location: .init(file: file, line: 1))
-        var result = ParsedConfig(tables: [root])
-        var tables = Set<String>(), arrays = Set<String>(), values = Set<String>()
-        var ignoring = false
-
-        while !input.isEmpty {
-            spaces()
-            let location = ConfigLocation(file: file, line: line)
+        var res = ParsedConfig(tables: [ConfigTable(name: "", array: false, location: .init(file: file, line: 1))])
+        var tables = Set<String>(), arrays = Set<String>(), values = Set<String>(), ignoring = false
+        while i < src.endIndex {
+            spaces(); let loc = ConfigLocation(file: file, line: line)
             do {
                 if take("[") {
-                    // 表头损坏时，后续键不能意外落入上一个表。
                     ignoring = true
-                    let table = try header(at: location)
-                    let name = table.name
-                    let parent = String(name.prefix { $0 != "." })
-                    if values.contains(parent) || values.contains(name) || tables.contains(name)
-                        || (arrays.contains(name) && !table.array) {
+                    let tbl = try header(at: loc), name = tbl.name, parent = String(name.prefix { $0 != "." })
+                    if values.contains(parent) || values.contains(name) || tables.contains(name) || (arrays.contains(name) && !tbl.array) {
                         throw Problem.invalid("表 \(name) 重复定义，已保留第一次的设置")
                     }
                     if parent != name && arrays.contains(parent) { throw Problem.unsupported }
-                    if table.array {
-                        guard !tables.union(arrays).contains(where: { $0.hasPrefix(name + ".") }) else {
-                            throw Problem.unsupported
-                        }
-                        arrays.insert(name)
-                    } else {
-                        tables.insert(name)
-                    }
-                    result.tables.append(table)
-                    ignoring = false
-                } else if !ignoring && input.first != "#" && input.first != "\n" && !input.isEmpty {
-                    let key = try bareKey()
-                    spaces()
-                    if input.first == "." { throw Problem.unsupported }
-                    guard take("=") else { throw Problem.invalid("配置项缺少 =") }
-                    spaces()
-                    let value = try value(for: key)
-                    try endOfLine()
-                    let index = result.tables.count - 1
-                    let name = result.tables[index].name
-                    let path = name.isEmpty ? key : name + "." + key
-                    guard result.tables[index].fields[key] == nil, !tables.contains(path), !arrays.contains(path) else {
-                        throw Problem.invalid("配置项 \(key) 重复，已保留第一次的设置")
-                    }
-                    if !result.tables[index].array { values.insert(path) }
-                    result.tables[index].fields[key] = ConfigField(value: value, location: location)
-                } else if !ignoring {
-                    try endOfLine()
-                }
-            } catch Problem.invalid(let message) {
-                result.issues.append(location.issue(message))
-            } catch {
-                result.issues.append(location.issue("多行字符串没有闭合，请补上结尾的三个引号"))
-                result.tables.removeAll()
-                result.fatal = true
-                return result
-            }
-            input = input.drop { $0 != "\n" }
-            _ = take("\n")
+                    if tbl.array { guard !tables.union(arrays).contains(where: { $0.hasPrefix(name + ".") }) else { throw Problem.unsupported }; arrays.insert(name) }
+                    else { tables.insert(name) }
+                    res.tables.append(tbl); ignoring = false
+                } else if !ignoring && cur != "#" && !atNewline && cur != nil {
+                    let key = try bareKey(); spaces(); if cur == "." { throw Problem.unsupported }
+                    guard take("=") else { throw Problem.invalid("配置项缺少 =") }; spaces()
+                    let val = try value(for: key); try endOfLine()
+                    let idx = res.tables.count - 1, name = res.tables[idx].name, path = name.isEmpty ? key : "\(name).\(key)"
+                    guard res.tables[idx].fields[key] == nil, !tables.contains(path), !arrays.contains(path) else { throw Problem.invalid("配置项 \(key) 重复，已保留第一次的设置") }
+                    if !res.tables[idx].array { values.insert(path) }
+                    res.tables[idx].fields[key] = ConfigField(value: val, location: loc)
+                } else if !ignoring { try endOfLine() }
+            } catch Problem.invalid(let msg) { res.issues.append(loc.issue(msg)) }
+            catch { res.issues.append(loc.issue("多行字符串没有闭合，请补上结尾的三个引号")); res.tables.removeAll(); res.fatal = true; return res }
+            while i < src.endIndex && !atNewline { i = src.index(after: i) }; _ = takeNewline()
         }
-        return result
+        return res
     }
 
-    private mutating func header(at location: ConfigLocation) throws -> ConfigTable {
-        let array = take("[")
-        spaces()
-        var name = try bareKey()
-        spaces()
-        if take(".") {
-            spaces()
-            name += "." + (try bareKey())
-            spaces()
-        }
-        if input.first == "." { throw Problem.unsupported }
+    private mutating func header(at loc: ConfigLocation) throws -> ConfigTable {
+        let array = take("["); spaces(); var name = try bareKey(); spaces()
+        if take(".") { spaces(); name += "." + (try bareKey()); spaces() }
+        if cur == "." { throw Problem.unsupported }
         guard take("]"), !array || take("]") else { throw Problem.invalid("表头缺少右方括号") }
-        try endOfLine()
-        return ConfigTable(name: name, array: array, location: location)
+        try endOfLine(); return ConfigTable(name: name, array: array, location: loc)
     }
 
     private mutating func bareKey() throws -> String {
-        let key = input.prefix { scalar in
-            switch scalar.value {
-            case 65...90, 97...122, 48...57, 45, 95: true
-            default: false
-            }
-        }
-        guard !key.isEmpty else { throw Problem.unsupported }
-        input.removeFirst(key.count)
-        return String(String.UnicodeScalarView(key))
+        let start = i
+        while let v = cur?.value, (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || (v >= 48 && v <= 57) || v == 45 || v == 95 { i = src.index(after: i) }
+        guard i > start else { throw Problem.unsupported }; return String(src[start..<i])
     }
 
     private mutating func value(for key: String) throws -> ConfigValue {
-        if input.first == "\"" || input.first == "'" { return .string(try string()) }
+        if cur == "\"" || cur == "'" { return .string(try string()) }
         if take("[") {
-            var values: [String] = []
-            spaces()
+            var vals: [String] = []; spaces()
             while !take("]") {
-                guard input.first == "\"" || input.first == "'" else { throw Problem.unsupported }
-                values.append(try string(inArray: true))
-                spaces()
-                if take("]") { break }
-                guard take(",") else { throw Problem.unsupported }
-                spaces()
+                guard cur == "\"" || cur == "'" else { throw Problem.unsupported }
+                vals.append(try string(inArray: true)); spaces()
+                if take("]") { break }; guard take(",") else { throw Problem.unsupported }; spaces()
             }
-            return .strings(values)
+            return .strings(vals)
         }
-        let raw = input.prefix { $0 != " " && $0 != "\t" && $0 != "#" && $0 != "\n" }
-        let token = String(String.UnicodeScalarView(raw))
-        input.removeFirst(raw.count)
+        let start = i; while let s = cur, s != " " && s != "\t" && s != "#" && !atNewline { i = src.index(after: i) }
+        let token = String(src[start..<i])
         switch token {
-        case "true": return .bool(true)
-        case "false": return .bool(false)
-        case "": throw Problem.invalid("等号后面缺少配置值")
+        case "true": return .bool(true); case "false": return .bool(false); case "": throw Problem.invalid("等号后面缺少配置值")
         default:
-            if token.wholeMatch(of: /[+-]?(0|[1-9][0-9]*)/) != nil, let number = Int(token) {
-                return .integer(number)
-            }
-            if token.wholeMatch(of: /[+-]?(0|[1-9][0-9]*)\.[0-9]+/) != nil, let number = Double(token), number.isFinite {
-                return .decimal(number)
-            }
-            // 不在提示里回显原文，尤其是没有加引号的 API Key。
-            if token.first?.isLetter == true && !["nan", "inf"].contains(token) {
-                throw Problem.invalid(key == "mode" ? "文字要加引号，例如 mode = \"split\"" : "文字要加引号")
-            }
+            if let num = Self.parseNumber(token) { return num }
+            if token.first?.isLetter == true && token != "nan" && token != "inf" { throw Problem.invalid(key == "mode" ? "文字要加引号，例如 mode = \"split\"" : "文字要加引号") }
             throw Problem.unsupported
         }
     }
 
+    private static func parseNumber(_ s: String) -> ConfigValue? {
+        var idx = s.startIndex, end = s.endIndex; guard idx < end else { return nil }
+        if s[idx] == "+" || s[idx] == "-" { idx = s.index(after: idx) }; guard idx < end else { return nil }
+        if s[idx] == "0" { idx = s.index(after: idx) }
+        else if s[idx] >= "1" && s[idx] <= "9" { while idx < end && s[idx] >= "0" && s[idx] <= "9" { idx = s.index(after: idx) } }
+        else { return nil }
+        if idx == end { return Int(s).map(ConfigValue.integer) }
+        guard s[idx] == "." else { return nil }; idx = s.index(after: idx); let frac = idx
+        while idx < end && s[idx] >= "0" && s[idx] <= "9" { idx = s.index(after: idx) }
+        guard idx == end, idx > frac, let d = Double(s), d.isFinite else { return nil }
+        return .decimal(d)
+    }
+
     private mutating func string(inArray: Bool = false) throws -> String {
-        let quote = input.removeFirst()
-        let multi = input.starts(with: [quote, quote])
-        if multi {
-            guard !inArray else { throw Problem.unsupported }
-            input.removeFirst(2)
-            _ = take("\n")
-        }
-        var text = String.UnicodeScalarView()
-        var invalid = false
-        while let scalar = input.first {
-            if take(quote) {
-                if multi {
-                    if !input.starts(with: [quote, quote]) {
-                        text.append(quote)
-                        continue
-                    }
-                    input.removeFirst(2)
-                    // 多行字符串末尾允许额外的一到两个同种引号。
-                    for _ in 0..<2 where take(quote) { text.append(quote) }
-                }
-                if invalid { throw Problem.unsupported }
-                return String(text)
+        let q = cur!; i = src.index(after: i); let multi = takeDouble(q)
+        if multi { guard !inArray else { throw Problem.unsupported }; _ = takeNewline() }
+        var out = String.UnicodeScalarView(), invalid = false
+        while let s = cur {
+            if take(q) {
+                if multi { if !takeDouble(q) { out.append(q); continue }; for _ in 0..<2 where take(q) { out.append(q) } }
+                if invalid { throw Problem.unsupported }; return String(out)
             }
-            if scalar == "\n" && !multi { break }
-            if quote == "\"" && take("\\") {
+            if atNewline && !multi { break }
+            if q == "\"" && take("\\") {
                 if multi {
-                    let start = input.startIndex
-                    spaces()
-                    if take("\n") {
-                        spaces()
-                        while take("\n") { spaces() }
-                        continue
-                    }
-                    if input.startIndex != start { invalid = true; continue }
+                    let start = i; spaces()
+                    if takeNewline() { spaces(); while takeNewline() { spaces() }; continue }
+                    if i != start { invalid = true; continue }
                 }
-                // 遇到不支持的转义也要先读到结尾，避免把多行内容当作配置。
-                if let escaped = escape() { text.append(escaped) } else { invalid = true }
-            } else {
-                if isControl(scalar) && scalar != "\n" { invalid = true }
-                text.append(scalar)
-                _ = take(scalar)
-            }
+                if let e = escape() { out.append(e) } else { invalid = true }
+            } else if takeNewline() { out.append("\n") }
+            else { if isControl(s) { invalid = true }; out.append(s); i = src.index(after: i) }
         }
-        if multi { throw Problem.unclosed }
-        throw Problem.invalid("字符串缺少结尾的引号")
+        throw multi ? Problem.unclosed : Problem.invalid("字符串缺少结尾的引号")
     }
 
     private mutating func escape() -> Unicode.Scalar? {
-        guard let next = input.first, next != "\n" else { return nil }
-        input.removeFirst()
+        guard let next = cur, !atNewline else { return nil }; i = src.index(after: i)
         switch next {
-        case "\"", "\\": return next
-        case "n": return "\n"
-        case "r": return "\r"
-        case "t": return "\t"
+        case "\"", "\\": return next; case "n": return "\n"; case "r": return "\r"; case "t": return "\t"
         case "u":
-            let digits = String(String.UnicodeScalarView(input.prefix(4)))
-            guard digits.wholeMatch(of: /[0-9A-Fa-f]{4}/) != nil, let code = UInt32(digits, radix: 16) else { return nil }
-            input.removeFirst(4)
-            return Unicode.Scalar(code)
+            var code: UInt32 = 0, k = i
+            for _ in 0..<4 {
+                guard k < src.endIndex else { return nil }; let v = src[k].value
+                let d: UInt32 = v >= 48 && v <= 57 ? v - 48 : v >= 65 && v <= 70 ? v - 55 : v >= 97 && v <= 102 ? v - 87 : 99
+                guard d < 16 else { return nil }; code = (code << 4) | d; k = src.index(after: k)
+            }
+            i = k; return Unicode.Scalar(code)
         default: return nil
         }
-    }
-
-    private mutating func take(_ scalar: Unicode.Scalar) -> Bool {
-        guard input.first == scalar else { return false }
-        input.removeFirst()
-        if scalar == "\n" { line += 1 }
-        return true
-    }
-
-    private mutating func spaces() {
-        input = input.drop { $0 == " " || $0 == "\t" }
-    }
-
-    private func isControl(_ scalar: Unicode.Scalar) -> Bool {
-        (scalar.value < 32 && scalar != "\t") || scalar.value == 127
     }
 
     private mutating func endOfLine() throws {
         spaces()
         if take("#") {
-            guard !input.prefix(while: { $0 != "\n" }).contains(where: isControl) else { throw Problem.unsupported }
-        } else if !input.isEmpty && input.first != "\n" {
-            throw Problem.invalid("这一行末尾有多余的内容")
-        }
+            var k = i
+            while k < src.endIndex && src[k] != "\n" && !(src[k] == "\r" && src.index(after: k) < src.endIndex && src[src.index(after: k)] == "\n") {
+                if isControl(src[k]) { throw Problem.unsupported }; k = src.index(after: k)
+            }
+        } else if cur != nil && !atNewline { throw Problem.invalid("这一行末尾有多余的内容") }
     }
 }

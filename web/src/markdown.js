@@ -1,88 +1,44 @@
-// Markdown 解析：markdown-it + 常见扩展 + 针对 AI 输出的格式识别。
-// 输出按顶层块切开的 HTML，方便预览按块增量更新。
-
 import MarkdownIt from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 import { tex } from '@mdit/plugin-tex';
 import { tasklist } from '@mdit/plugin-tasklist';
 import { mark } from '@mdit/plugin-mark';
-import katex from 'katex';
-import hljs from 'highlight.js/lib/common';
+import { deps } from './deps.js';
 
-// 只保留本次渲染用到的结果，代码高亮和公式不必每次重算。
-class RenderCache {
-  constructor() {
-    this.prev = new Map();
-    this.next = new Map();
-  }
-  get(key, make) {
-    let value = this.next.get(key);
-    if (value !== undefined) return value;
-    value = this.prev.get(key);
-    if (value === undefined) value = make();
-    this.next.set(key, value);
-    return value;
-  }
-  rotate() {
-    this.prev = this.next;
-    this.next = new Map();
-  }
-}
+let prevCache = new Map(), nextCache = new Map(), previous = null, blockMath = false;
+const cached = (key, make) => { let v = nextCache.get(key); if (v !== undefined) return v; v = prevCache.get(key) ?? make(); nextCache.set(key, v); return v; };
+export function clearRenderCache() { prevCache.clear(); nextCache.clear(); }
 
-const cache = new RenderCache();
-
-const escapeHtml = (s) =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }, ESC_RE = /[&<>"']/g;
+export const escapeHtml = (s) => (ESC_RE.test(s) ? s.replace(ESC_RE, (c) => ESC_MAP[c]) : s);
 
 const LANG_ALIASES = {
-  sh: 'bash', zsh: 'bash', shell: 'bash', console: 'bash', terminal: 'bash',
-  js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
-  ts: 'typescript', tsx: 'typescript', py: 'python', rb: 'ruby', rs: 'rust',
-  yml: 'yaml', md: 'markdown', objc: 'objectivec', 'objective-c': 'objectivec',
-  kt: 'kotlin', cs: 'csharp', 'c#': 'csharp', 'c++': 'cpp', golang: 'go',
-  html: 'xml', vue: 'xml', svg: 'xml', plist: 'xml', jsonc: 'json', json5: 'json',
-  dockerfile: 'dockerfile', docker: 'dockerfile', toml: 'ini', env: 'bash',
+  sh: 'bash', zsh: 'bash', shell: 'bash', console: 'bash', terminal: 'bash', env: 'bash', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  ts: 'typescript', tsx: 'typescript', py: 'python', rb: 'ruby', rs: 'rust', yml: 'yaml', md: 'markdown', objc: 'objectivec', 'objective-c': 'objectivec',
+  kt: 'kotlin', cs: 'csharp', 'c#': 'csharp', 'c++': 'cpp', golang: 'go', html: 'xml', vue: 'xml', svg: 'xml', plist: 'xml', jsonc: 'json', json5: 'json', dockerfile: 'dockerfile', docker: 'dockerfile', toml: 'ini',
 };
 
-// 代码块信息串可能是 "ts"、"ts title=a.ts"、"ts:src/a.ts"、"src/a.ts" 这几种写法。
 function parseInfo(info) {
-  const raw = info.trim();
-  if (!raw) return { lang: '', label: '' };
-  let [first, ...rest] = raw.split(/\s+/);
-  let file = '';
-  const colon = first.indexOf(':');
-  if (colon > 0) {
-    file = first.slice(colon + 1);
-    first = first.slice(0, colon);
-  } else if (/[./]/.test(first) && !hljs.getLanguage(first)) {
-    file = first;
-    const ext = first.split('.').pop();
-    first = ext && ext !== first ? ext : '';
-  }
-  const title = rest.join(' ').match(/(?:title|file|filename)=["']?([^"'\s]+)/);
-  if (title) file = title[1];
-  const lang = first.toLowerCase();
-  return { lang: LANG_ALIASES[lang] ?? lang, label: file || first };
+  const raw = info.trim(); if (!raw) return { lang: '', label: '' };
+  let [first, ...rest] = raw.split(/\s+/), file = '', colon = first.indexOf(':');
+  if (colon > 0) { file = first.slice(colon + 1); first = first.slice(0, colon); }
+  else if (/[./]/.test(first) && !deps.hljs?.getLanguage?.(first)) { file = first; const ext = first.split('.').pop(); first = ext && ext !== first ? ext : ''; }
+  const title = rest.join(' ').match(/(?:title|file|filename)=["']?([^"'\s]+)/); if (title) file = title[1];
+  const lang = first.toLowerCase(); return { lang: LANG_ALIASES[lang] ?? lang, label: file || first };
 }
 
-function highlight(code, lang) {
-  if (!lang || !hljs.getLanguage(lang)) return escapeHtml(code);
-  return cache.get(lang + '\u0000' + code, () => {
-    try {
-      return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-    } catch {
-      return escapeHtml(code);
-    }
-  });
+export function highlightCode(code, lang) {
+  if (!lang) return escapeHtml(code);
+  if (!deps.hljs) { deps.needHljs = true; return escapeHtml(code); }
+  if (!deps.hljs.getLanguage(lang)) return escapeHtml(code);
+  return cached(lang + '\0' + code, () => { try { return deps.hljs.highlight(code, { language: lang, ignoreIllegals: true }).value; } catch { return escapeHtml(code); } });
 }
 
-function renderTex(content, displayMode) {
-  return cache.get((displayMode ? 'D' : 'I') + content, () =>
-    katex.renderToString(content, { displayMode, throwOnError: false, output: 'html', strict: 'ignore' }),
-  );
+export function renderTex(content, displayMode) {
+  blockMath = true;
+  if (!deps.katex) { deps.needKatex = true; const tag = displayMode ? 'div' : 'span'; return `<${tag} class="${displayMode ? 'katex-display ' : ''}katex katex-pending" data-d="${displayMode ? 1 : 0}">${escapeHtml(content)}</${tag}>`; }
+  return cached((displayMode ? 'D' : 'I') + content, () => deps.katex.renderToString(content, { displayMode, throwOnError: false, output: 'html', strict: 'ignore' }));
 }
-
-// ---------- 提示块：GitHub 的 > [!NOTE] 和 Obsidian 的 > [!tip]- 标题 ----------
 
 const ICONS = {
   note: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
@@ -95,438 +51,178 @@ const ICONS = {
   example: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   quote: '<path d="M7 7h4v4c0 3-2 5-4 5M15 7h4v4c0 3-2 5-4 5"/>',
 };
-
 const CALLOUT_KIND = {
-  note: 'note', info: 'note', todo: 'note',
-  tip: 'tip', hint: 'tip', abstract: 'tip', summary: 'tip', tldr: 'tip',
-  important: 'important',
-  warning: 'warning', attention: 'warning',
-  caution: 'caution', danger: 'caution', error: 'caution', failure: 'caution', fail: 'caution', missing: 'caution', bug: 'caution',
-  success: 'success', check: 'success', done: 'success',
-  question: 'question', help: 'question', faq: 'question',
-  example: 'example',
-  quote: 'quote', cite: 'quote',
+  note: 'note', info: 'note', todo: 'note', tip: 'tip', hint: 'tip', abstract: 'tip', summary: 'tip', tldr: 'tip', important: 'important',
+  warning: 'warning', attention: 'warning', caution: 'caution', danger: 'caution', error: 'caution', failure: 'caution', fail: 'caution', missing: 'caution', bug: 'caution',
+  success: 'success', check: 'success', done: 'success', question: 'question', help: 'question', faq: 'question', example: 'example', quote: 'quote', cite: 'quote',
 };
-
-const CALLOUT_TITLE = {
-  note: '说明', tip: '提示', important: '重要', warning: '警告', caution: '危险',
-  success: '完成', question: '问题', example: '示例', quote: '引用',
-};
-
-const CALLOUT_RE = /^\[!([A-Za-z][\w-]*)\]([+-]?)(?:[ \t]+(.*))?$/;
-
-function calloutPlugin(md) {
-  md.core.ruler.after('block', 'callout', (state) => {
-    const tokens = state.tokens;
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i].type !== 'blockquote_open') continue;
-      const para = tokens[i + 1];
-      const inline = tokens[i + 2];
-      if (para?.type !== 'paragraph_open' || inline?.type !== 'inline') continue;
-      const nl = inline.content.indexOf('\n');
-      const firstLine = (nl === -1 ? inline.content : inline.content.slice(0, nl)).trim();
-      const m = CALLOUT_RE.exec(firstLine);
-      if (!m) continue;
-      const name = m[1].toLowerCase();
-      const kind = CALLOUT_KIND[name] ?? 'note';
-      const meta = { kind, fold: m[2], title: m[3]?.trim() || CALLOUT_TITLE[kind] };
-      tokens[i].meta = meta;
-      inline.content = nl === -1 ? '' : inline.content.slice(nl + 1);
-      if (!inline.content.trim()) {
-        para.hidden = true;
-        tokens[i + 3].hidden = true;
-      }
-      for (let j = i + 1, depth = 1; j < tokens.length; j++) {
-        if (tokens[j].type === 'blockquote_open') depth++;
-        else if (tokens[j].type === 'blockquote_close' && --depth === 0) {
-          tokens[j].meta = meta;
-          break;
-        }
-      }
-    }
-  });
-
-  const open = md.renderer.rules.blockquote_open ?? ((t, i, o, e, self) => self.renderToken(t, i, o));
-  const close = md.renderer.rules.blockquote_close ?? ((t, i, o, e, self) => self.renderToken(t, i, o));
-
-  md.renderer.rules.blockquote_open = (tokens, idx, options, env, self) => {
-    const meta = tokens[idx].meta;
-    if (!meta) return open(tokens, idx, options, env, self);
-    const icon = `<svg class="callout-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[meta.kind]}</svg>`;
-    const title = `${icon}<span>${md.renderInline(meta.title, {})}</span>`;
-    const attrs = self.renderAttrs(tokens[idx]);
-    if (meta.fold) {
-      return `<details class="callout callout-${meta.kind}"${attrs}${meta.fold === '+' ? ' open' : ''}><summary class="callout-title">${title}</summary><div class="callout-body">\n`;
-    }
-    return `<div class="callout callout-${meta.kind}"${attrs}><p class="callout-title">${title}</p><div class="callout-body">\n`;
-  };
-  md.renderer.rules.blockquote_close = (tokens, idx, options, env, self) => {
-    const meta = tokens[idx].meta;
-    if (!meta) return close(tokens, idx, options, env, self);
-    return meta.fold ? '</div></details>\n' : '</div></div>\n';
-  };
-}
-
-// ---------- [[双链]] 和 ![[嵌入]] ----------
-
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|heic|bmp)$/i;
-
-function wikiLinkPlugin(md) {
-  md.inline.ruler.before('image', 'wikilink', (state, silent) => {
-    const src = state.src;
-    let pos = state.pos;
-    const embed = src.charCodeAt(pos) === 0x21; // !
-    if (embed) pos++;
-    if (src.charCodeAt(pos) !== 0x5b || src.charCodeAt(pos + 1) !== 0x5b) return false;
-    const end = src.indexOf(']]', pos + 2);
-    if (end < 0) return false;
-    const inner = src.slice(pos + 2, end);
-    if (!inner.trim() || /[\n[\]]/.test(inner)) return false;
-    if (!silent) {
-      const bar = inner.indexOf('|');
-      const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
-      const alias = (bar < 0 ? target : inner.slice(bar + 1)).trim();
-      const token = state.push('wikilink', '', 0);
-      token.meta = { target, alias, embed };
-    }
-    state.pos = end + 2;
-    return true;
-  });
-
-  md.renderer.rules.wikilink = (tokens, idx) => {
-    const { target, alias, embed } = tokens[idx].meta;
-    const [page, hash] = target.split('#');
-    if (embed && IMAGE_EXT.test(page)) {
-      return `<img src="${escapeHtml(encodeURI(page))}" alt="${escapeHtml(alias)}">`;
-    }
-    const href = encodeURI(page) + (hash ? '#' + slugify(hash) : '');
-    return `<a class="wikilink" href="${escapeHtml(href)}" data-wiki="${escapeHtml(page)}">${escapeHtml(alias)}</a>`;
-  };
-}
-
-// ---------- 文件头：YAML (---) 和 TOML (+++) ----------
-
-function frontMatterPlugin(md) {
-  md.block.ruler.before('table', 'front_matter', (state, startLine, endLine, silent) => {
-    // 增量解析时窗口的第 0 行不一定是文档开头，那里的 --- 只是分隔线。
-    if (startLine !== 0 || state.blkIndent !== 0 || state.env.atDocStart === false) return false;
-    const fence = state.src.slice(state.bMarks[0], state.eMarks[0]).trimEnd();
-    if (fence !== '---' && fence !== '+++') return false;
-    if (endLine < 2 || state.isEmpty(1)) return false;
-    let line = 1;
-    for (; line < endLine; line++) {
-      const text = state.src.slice(state.bMarks[line], state.eMarks[line]).trimEnd();
-      if (text === fence || (fence === '---' && text === '...')) break;
-    }
-    if (line >= endLine) return false;
-    if (silent) return true;
-    const token = state.push('front_matter', '', 0);
-    token.content = state.src.slice(state.bMarks[1], state.bMarks[line]);
-    token.markup = fence;
-    token.map = [0, line + 1];
-    state.line = line + 1;
-    return true;
-  });
-
-  md.renderer.rules.front_matter = (tokens, idx) => renderFrontMatter(tokens[idx].content, tokens[idx].markup);
-}
-
-function unquote(v) {
-  const s = v.trim();
-  if (s.length >= 2 && (s[0] === '"' || s[0] === "'") && s.at(-1) === s[0]) return s.slice(1, -1);
-  return s;
-}
-
-function renderValue(v) {
-  const s = v.trim();
-  const inlineList = /^\[(.*)\]$/.exec(s);
-  const items = inlineList
-    ? inlineList[1].split(',').map(unquote).filter(Boolean)
-    : s.includes('\n') && s.split('\n').every((l) => l.startsWith('- '))
-      ? s.split('\n').map((l) => unquote(l.slice(2)))
-      : null;
-  if (items) return items.map((x) => `<span class="chip">${escapeHtml(x)}</span>`).join('');
-  return escapeHtml(unquote(s)).replace(/\n/g, '<br>');
-}
+const CALLOUT_TITLE = { note: '说明', tip: '提示', important: '重要', warning: '警告', caution: '危险', success: '完成', question: '问题', example: '示例', quote: '引用' };
+const CALLOUT_RE = /^\[!([A-Za-z][\w-]*)\]([+-]?)(?:[ \t]+(.*))?$/, IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|heic|bmp)$/i;
+const slugify = (t) => t.trim().toLowerCase().replace(/<[^>]+>/g, '').replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+const unquote = (v) => { const s = v.trim(); return s.length >= 2 && (s[0] === '"' || s[0] === "'") && s.at(-1) === s[0] ? s.slice(1, -1) : s; };
 
 function renderFrontMatter(content, fence) {
-  const rows = [];
-  const keyRe = fence === '+++' ? /^([\w.-]+)\s*=\s*(.*)$/ : /^([^\s:#-][^:]*):(?:\s+(.*))?$/;
-  let ok = true;
+  const rows = [], keyRe = fence === '+++' ? /^([\w.-]+)\s*=\s*(.*)$/ : /^([^\s:#-][^:]*):(?:\s+(.*))?$/; let ok = true;
   for (const line of content.replace(/\n$/, '').split('\n')) {
     if (!line.trim() || line.trimStart().startsWith('#')) continue;
     const m = keyRe.exec(line);
-    if (m) {
-      rows.push([m[1].trim(), (m[2] ?? '').trim()]);
-    } else if (/^\s+\S/.test(line) && rows.length) {
-      const last = rows[rows.length - 1];
-      last[1] += (last[1] ? '\n' : '') + line.trim();
-    } else {
-      ok = false;
-      break;
-    }
+    if (m) rows.push([m[1].trim(), (m[2] ?? '').trim()]); else if (/^\s+\S/.test(line) && rows.length) rows.at(-1)[1] += (rows.at(-1)[1] ? '\n' : '') + line.trim(); else { ok = false; break; }
   }
-  const lang = fence === '+++' ? 'ini' : 'yaml';
-  const body = ok && rows.length
-    ? `<table>${rows.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${renderValue(v)}</td></tr>`).join('')}</table>`
-    : `<pre><code class="hljs">${highlight(content, lang)}</code></pre>`;
+  const val = (v) => {
+    const s = v.trim(), il = /^\[(.*)\]$/.exec(s);
+    const items = il ? il[1].split(',').map(unquote).filter(Boolean) : s.includes('\n') && s.split('\n').every((l) => l.startsWith('- ')) ? s.split('\n').map((l) => unquote(l.slice(2))) : null;
+    return items ? items.map((x) => `<span class="chip">${escapeHtml(x)}</span>`).join('') : escapeHtml(unquote(s)).replace(/\n/g, '<br>');
+  };
+  const body = ok && rows.length ? `<table>${rows.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${val(v)}</td></tr>`).join('')}</table>` : `<pre><code class="hljs">${highlightCode(content, fence === '+++' ? 'ini' : 'yaml')}</code></pre>`;
   return `<details class="front-matter" open><summary>属性</summary>${body}</details>\n`;
 }
 
-// ---------- 标题锚点 ----------
+function silkPlugins(md) {
+  md.block.ruler.before('table', 'front_matter', (state, startLine, endLine, silent) => {
+    if (startLine !== 0 || state.blkIndent !== 0 || state.env.atDocStart === false) return false;
+    const fence = state.src.slice(state.bMarks[0], state.eMarks[0]).trimEnd(); if ((fence !== '---' && fence !== '+++') || endLine < 2 || state.isEmpty(1)) return false;
+    let line = 1; for (; line < endLine; line++) { const t = state.src.slice(state.bMarks[line], state.eMarks[line]).trimEnd(); if (t === fence || (fence === '---' && t === '...')) break; }
+    if (line >= endLine) return false;
+    if (!silent) { const tok = state.push('front_matter', '', 0); tok.content = state.src.slice(state.bMarks[1], state.bMarks[line]); tok.markup = fence; tok.map = [0, line + 1]; state.line = line + 1; }
+    return true;
+  });
+  md.renderer.rules.front_matter = (t, i) => renderFrontMatter(t[i].content, t[i].markup);
 
-function slugify(text) {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/<[^>]+>/g, '')
-    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
-    .replace(/\s+/g, '-');
-}
+  md.inline.ruler.before('image', 'wikilink', (state, silent) => {
+    const src = state.src; let pos = state.pos; const embed = src.charCodeAt(pos) === 0x21; if (embed) pos++;
+    if (src.charCodeAt(pos) !== 0x5b || src.charCodeAt(pos + 1) !== 0x5b) return false;
+    const end = src.indexOf(']]', pos + 2); if (end < 0) return false;
+    const inner = src.slice(pos + 2, end); if (!inner.trim() || /[\n[\]]/.test(inner)) return false;
+    if (!silent) { const bar = inner.indexOf('|'), target = (bar < 0 ? inner : inner.slice(0, bar)).trim(); state.push('wikilink', '', 0).meta = { target, alias: (bar < 0 ? target : inner.slice(bar + 1)).trim(), embed }; }
+    state.pos = end + 2; return true;
+  });
+  md.renderer.rules.wikilink = (t, i) => {
+    const { target, alias, embed } = t[i].meta, [page, hash] = target.split('#');
+    return embed && IMAGE_EXT.test(page) ? `<img src="${escapeHtml(encodeURI(page))}" alt="${escapeHtml(alias)}">` : `<a class="wikilink" href="${escapeHtml(encodeURI(page) + (hash ? '#' + slugify(hash) : ''))}" data-wiki="${escapeHtml(page)}">${escapeHtml(alias)}</a>`;
+  };
 
-// 重名标题的 -1、-2 后缀在预览里统一补（见 preview.js），这样每块的 HTML 不依赖全篇，能增量复用。
-function headingIdPlugin(md) {
+  md.core.ruler.after('block', 'callout', (state) => {
+    if (!state.src.includes('[!')) return;
+    for (let i = 0, tokens = state.tokens; i < tokens.length; i++) {
+      if (tokens[i].type !== 'blockquote_open') continue;
+      const para = tokens[i + 1], inline = tokens[i + 2]; if (para?.type !== 'paragraph_open' || inline?.type !== 'inline') continue;
+      const nl = inline.content.indexOf('\n'), m = CALLOUT_RE.exec((nl === -1 ? inline.content : inline.content.slice(0, nl)).trim()); if (!m) continue;
+      const kind = CALLOUT_KIND[m[1].toLowerCase()] ?? 'note', meta = { kind, fold: m[2], title: m[3]?.trim() || CALLOUT_TITLE[kind] };
+      tokens[i].meta = meta; inline.content = nl === -1 ? '' : inline.content.slice(nl + 1);
+      if (!inline.content.trim()) { para.hidden = true; tokens[i + 3].hidden = true; }
+      for (let j = i + 1, d = 1; j < tokens.length; j++) { if (tokens[j].type === 'blockquote_open') d++; else if (tokens[j].type === 'blockquote_close' && --d === 0) { tokens[j].meta = meta; break; } }
+    }
+  });
+  const defO = md.renderer.rules.blockquote_open ?? ((t, i, o, e, s) => s.renderToken(t, i, o)), defC = md.renderer.rules.blockquote_close ?? ((t, i, o, e, s) => s.renderToken(t, i, o));
+  md.renderer.rules.blockquote_open = (t, i, o, e, s) => {
+    const m = t[i].meta; if (!m) return defO(t, i, o, e, s);
+    const title = `<svg class="callout-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[m.kind]}</svg><span>${md.renderInline(m.title, {})}</span>`;
+    return m.fold ? `<details class="callout callout-${m.kind}"${s.renderAttrs(t[i])}${m.fold === '+' ? ' open' : ''}><summary class="callout-title">${title}</summary><div class="callout-body">\n` : `<div class="callout callout-${m.kind}"${s.renderAttrs(t[i])}><p class="callout-title">${title}</p><div class="callout-body">\n`;
+  };
+  md.renderer.rules.blockquote_close = (t, i, o, e, s) => t[i].meta ? (t[i].meta.fold ? '</div></details>\n' : '</div></div>\n') : defC(t, i, o, e, s);
+
   md.core.ruler.push('heading_ids', (state) => {
-    const tokens = state.tokens;
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i].type !== 'heading_open') continue;
-      const text = tokens[i + 1].children
-        .filter((t) => t.type === 'text' || t.type === 'code_inline')
-        .map((t) => t.content)
-        .join('');
-      // 不直接写 id：最终 id 要按全篇去重（见 assignHeadingIds），由预览写到 DOM 上。
-      // 用 data-slug 标出这是 Markdown 标题，原生 HTML 里作者自己写的 <h2 id="…"> 不受影响。
+    for (let i = 0, tokens = state.tokens; i < tokens.length; i++) if (tokens[i].type === 'heading_open') {
+      let text = ''; for (const c of tokens[i + 1].children) if (c.type === 'text' || c.type === 'code_inline') text += c.content;
       tokens[i].attrSet('data-slug', slugify(text) || 'section');
     }
   });
-}
 
-// ---------- 代码块：语言标签、文件名、复制按钮；mermaid 留给预览层 ----------
-
-function fencePlugin(md) {
-  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
-    const token = tokens[idx];
-    const { lang, label } = parseInfo(token.info);
-    const attrs = self.renderAttrs(token);
-    if (lang === 'mermaid') {
-      return `<div class="mermaid-block"${attrs}><pre class="mermaid-src">${escapeHtml(token.content)}</pre></div>\n`;
-    }
-    const code = highlight(token.content, lang);
-    const head = `<div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button class="copy-btn" type="button">复制</button></div>`;
-    return `<div class="code-block"${attrs}>${head}<pre><code class="hljs${lang ? ' language-' + escapeHtml(lang) : ''}">${code}</code></pre></div>\n`;
+  md.renderer.rules.fence = (t, i, o, e, s) => {
+    const tok = t[i], { lang, label } = parseInfo(tok.info), attrs = s.renderAttrs(tok);
+    if (lang === 'mermaid') return `<div class="mermaid-block"${attrs}><pre class="mermaid-src">${escapeHtml(tok.content)}</pre></div>\n`;
+    return `<div class="code-block"${attrs}><div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button class="copy-btn" type="button">复制</button></div><pre><code class="hljs${lang ? ' language-' + escapeHtml(lang) : ''}"${lang && !deps.hljs ? ` data-hl="${escapeHtml(lang)}"` : ''}>${highlightCode(tok.content, lang)}</code></pre></div>\n`;
   };
 }
 
-// breaks: true —— 回车一次就换行（和 Obsidian、GitHub 评论一样），空一行才分段。
-// 标准 Markdown 会把单个换行并成一段、中间加个空格：边写边看时左右对不上，中文句子里还会多出空格。
-const md = new MarkdownIt({ html: true, linkify: true, breaks: true })
-  .use(frontMatterPlugin)
-  .use(footnote)
-  .use(tasklist, { disabled: true, label: false })
-  .use(mark)
-  .use(tex, { delimiters: 'all', mathFence: true, render: renderTex })
-  .use(calloutPlugin)
-  .use(wikiLinkPlugin)
-  .use(headingIdPlugin)
-  .use(fencePlugin);
-
-// 链接里的本地路径（含中文、空格）不要被 markdown-it 拒掉。
+const md = new MarkdownIt({ html: true, linkify: true, breaks: true }).use(footnote).use(tasklist, { disabled: true, label: false }).use(mark).use(tex, { delimiters: 'all', mathFence: true, render: renderTex }).use(silkPlugins);
 md.validateLink = (url) => !/^(javascript|vbscript):/i.test(url.trim());
 
-// 表格单元格、列表项等嵌套块也带上相对行号，滚动对照能对得更细。
-const NESTED_TAGS = new Set([
-  'paragraph_open', 'heading_open', 'list_item_open', 'blockquote_open', 'tr_open',
-  'fence', 'code_block', 'html_block', 'hr', 'math_block', 'table_open', 'bullet_list_open', 'ordered_list_open',
-]);
-
-const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
-const TAG_RE = /<(\/?)([a-zA-Z][\w-]*)\b[^>]*?(\/?)>/g;
-
-// HTML 块里没闭合的标签数，比如 <details> 开头、</details> 在几段之后。
-function htmlDepth(html) {
-  let depth = 0;
-  for (const m of html.matchAll(TAG_RE)) {
-    const tag = m[2].toLowerCase();
-    if (VOID_TAGS.has(tag) || m[3]) continue;
-    depth += m[1] ? -1 : 1;
-  }
-  return depth;
-}
-
-// Markdown 标题的 slug，顺序和预览里 querySelectorAll('[data-slug]') 一致。
-const SLUG_RE = /\sdata-slug="([^"]*)"/g;
-// 块里原生 HTML（和脚注）已经占用的锚点：任何标签的 id，以及 <a name>。
-// 先找标签再看属性：渲染结果里正文和代码里的 < 都已转义，不会被当成标签。
-// 属性名不分大小写，值可以带双引号、单引号或不带引号，= 两边可以有空格。
-const OPEN_TAG_RE = /<([a-zA-Z][\w:-]*)(\s[^<>]*)?\/?>/g;
+const NESTED = new Set(['paragraph_open', 'heading_open', 'list_item_open', 'blockquote_open', 'tr_open', 'fence', 'code_block', 'html_block', 'hr', 'math_block', 'table_open', 'bullet_list_open', 'ordered_list_open']);
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+const TAG_RE = /<(\/?)([a-zA-Z][\w-]*)\b[^>]*?(\/?)>/g, ANCHOR_HINT = /\b(?:id|name)\s*=/i, OPEN_TAG_RE = /<([a-zA-Z][\w:-]*)(\s[^<>]*)?\/?>/g;
 const ANCHOR_ATTR_RE = /(?:^|\s)(id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
-const decodeAttr = (v) => v.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ENTITIES[e]);
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" }, EMPTY = Object.freeze([]), TASK_ID_RE = / id="task-item-\d+"/g, GLOBAL_HINT = /\[\^|\]:/;
 
 function htmlAnchors(html) {
-  const anchors = [];
+  if (!ANCHOR_HINT.test(html)) return EMPTY;
+  const out = [];
   for (const tag of html.matchAll(OPEN_TAG_RE)) {
-    if (!tag[2]) continue;
-    const isLink = tag[1].toLowerCase() === 'a';
-    for (const attr of tag[2].matchAll(ANCHOR_ATTR_RE)) {
-      if (attr[1].toLowerCase() === 'name' && !isLink) continue;
-      const value = decodeAttr(attr[2] ?? attr[3] ?? attr[4]);
-      // 自动标题的 id 由预览写上，渲染结果里只有 data-slug，这里只会拿到原生 HTML 和脚注的。
-      if (value) anchors.push(value);
+    if (!tag[2] || !ANCHOR_HINT.test(tag[2])) continue;
+    const isA = tag[1].length === 1 && (tag[1] === 'a' || tag[1] === 'A');
+    for (const a of tag[2].matchAll(ANCHOR_ATTR_RE)) {
+      if (a[1][0] !== 'i' && a[1][0] !== 'I' && !isA) continue;
+      const raw = a[2] ?? a[3] ?? a[4], v = raw.includes('&') ? raw.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ENT[e]) : raw;
+      if (v) out.push(v);
     }
   }
-  return anchors;
+  return out.length ? out : EMPTY;
 }
 
 function parseBlocks(src, env, lineCount) {
-  const tokens = md.parse(src, env);
-  const blocks = [];
-  let chunkStart = 0;
-  let depth = 0;
-  let htmlOpen = 0;
-  let lastEnd = 0;
-
+  const tokens = md.parse(src, env), blocks = []; let chunkStart = 0, depth = 0, htmlOpen = 0, lastEnd = 0, slugs = null;
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const start = tokens[chunkStart].map?.[0] ?? lastEnd;
-    if (i > chunkStart && token.map && NESTED_TAGS.has(token.type)) {
-      token.attrSet('data-r', String(token.map[0] - start));
-    }
-    depth += token.nesting;
-    if (depth === 0 && token.type === 'html_block') htmlOpen = Math.max(0, htmlOpen + htmlDepth(token.content));
+    const tok = tokens[i], start = tokens[chunkStart].map?.[0] ?? lastEnd;
+    if (i > chunkStart && tok.map && NESTED.has(tok.type)) tok.attrSet('data-r', String(tok.map[0] - start));
+    if (tok.type === 'heading_open') (slugs ??= []).push(tok.attrGet('data-slug'));
+    depth += tok.nesting;
+    if (depth === 0 && tok.type === 'html_block') { let d = 0; for (const m of tok.content.matchAll(TAG_RE)) if (!VOID.has(m[2].toLowerCase()) && !m[3]) d += m[1] ? -1 : 1; htmlOpen = Math.max(0, htmlOpen + d); }
     if (depth !== 0 || (htmlOpen > 0 && i < tokens.length - 1)) continue;
-    const chunk = tokens.slice(chunkStart, i + 1);
-    const end = token.map?.[1] ?? tokens[chunkStart].map?.[1] ?? lineCount;
-    // 任务列表插件给复选框编了全篇递增的 id，去掉，块的 HTML 才不依赖它在全篇的位置。
-    const html = md.renderer.render(chunk, md.options, env).replace(/ id="task-item-\d+"/g, '');
-    const slugs = Array.from(html.matchAll(SLUG_RE), (m) => m[1]);
-    const ids = htmlAnchors(html);
-    blocks.push({ html, start, end: Math.max(end, lastEnd), slugs, ids });
-    lastEnd = end;
-    chunkStart = i + 1;
+    const end = tok.map?.[1] ?? tokens[chunkStart].map?.[1] ?? lineCount;
+    blockMath = false;
+    let html = md.renderer.render(tokens.slice(chunkStart, i + 1), md.options, env);
+    if (html.includes('task-item-')) html = html.replace(TASK_ID_RE, '');
+    blocks.push({ html, start, end: Math.max(end, lastEnd), slugs: slugs ?? EMPTY, ids: htmlAnchors(html), math: blockMath });
+    lastEnd = end; chunkStart = i + 1; slugs = null;
   }
   return blocks;
 }
 
-// 上一次渲染的结果，供增量解析使用。
-let previous = null;
+const lineAt = (starts, off) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; starts[m] <= off ? (lo = m) : (hi = m - 1); } return lo; };
 
-// 脚注、引用式链接定义是全篇共享的，有它们就整篇重新解析。
-// 链接定义可以写在引用块、列表里，用正则认不全，以 markdown-it 的解析结果（env.references / env.footnotes）为准；
-// 正则只用来认还没有定义的脚注引用 [^1]（它不会出现在 env 里，但补上定义后就会变）。
-const FOOTNOTE_REF = /\[\^[^\]\n]+\]/;
-const hasGlobal = (env) => !!env.references || !!env.footnotes;
+function renderIncremental(src) {
+  const prev = previous; if (!prev || src.length < 4_000 || prev.blocks.length < 3) return null;
+  const old = prev.src; if (old === src) return { blocks: prev.blocks, totalLines: prev.starts.length, starts: prev.starts, refs: prev.refs };
+  const oldLen = old.length, newLen = src.length, limit = Math.min(oldLen, newLen); let cp = 0, cs = 0;
+  while (cp < limit && old.charCodeAt(cp) === src.charCodeAt(cp)) cp++;
+  while (cs < limit - cp && old.charCodeAt(oldLen - 1 - cs) === src.charCodeAt(newLen - 1 - cs)) cs++;
+  const oldEndChar = oldLen - cs, newEndChar = newLen - cs, charDelta = newLen - oldLen, starts = prev.starts, p = lineAt(starts, cp);
+  let oldChangedEnd = lineAt(starts, Math.max(cp, oldEndChar - 1)) + 1;
+  if (oldEndChar > cp && old.charCodeAt(oldEndChar - 1) === 10 && oldChangedEnd < starts.length) oldChangedEnd++;
 
-// 小文档整篇解析也只要几毫秒，增量只用在大文档上。
-const INCREMENTAL_MIN = 60_000;
+  const blocks = prev.blocks; let i = 0, hi = blocks.length - 1;
+  while (i < hi) { const mid = (i + hi) >> 1; blocks[mid].end > p ? (hi = mid) : (i = mid + 1); }
+  i = Math.max(0, (blocks[i].end <= p ? blocks.length - 1 : i) - 1);
+  let j = i; while (j < blocks.length - 1 && blocks[j + 1].start < oldChangedEnd) j++; j = Math.min(blocks.length - 1, j + 1);
 
-/**
- * 只重新解析改动附近的几个块，其余块原样复用。做不到时返回 null，交给整篇解析。
- */
-function renderIncremental(src, lines) {
-  const prev = previous;
-  // 上一版有脚注或引用定义也要整篇重来：删掉定义后，用到它的那些块也得变。
-  if (!prev || prev.global || src.length < INCREMENTAL_MIN || prev.blocks.length < 3) return null;
-  const old = prev.lines;
-  const limit = Math.min(old.length, lines.length);
-  let p = 0;
-  while (p < limit && old[p] === lines[p]) p++;
-  if (p === old.length && p === lines.length) return { blocks: prev.blocks, totalLines: lines.length };
-  let q = 0;
-  while (q < limit - p && old[old.length - 1 - q] === lines[lines.length - 1 - q]) q++;
-  const oldChangedEnd = old.length - q;
-  const delta = lines.length - old.length;
+  const startLine = blocks[i].start, oldEndLine = j === blocks.length - 1 ? starts.length : blocks[j].end;
+  const startOff = starts[startLine], oldEndOff = oldEndLine < starts.length ? starts[oldEndLine] : oldLen, newEndOff = oldEndOff + charDelta;
+  if (newEndOff < newEndChar || newEndOff < startOff) return null;
+  const oldWin = old.slice(startOff, oldEndOff), newWin = src.slice(startOff, newEndOff);
+  if (GLOBAL_HINT.test(oldWin) || GLOBAL_HINT.test(newWin)) return null;
 
-  const blocks = prev.blocks;
-  // 改动所在的块，再往前多带一块（改动可能让它和前一块连起来）。
-  let i = blocks.findIndex((b) => b.end > p);
-  if (i < 0) i = blocks.length - 1;
-  i = Math.max(0, i - 1);
-  // 改动结束处所在的块，再往后多带一块。
-  let j = i;
-  while (j < blocks.length - 1 && blocks[j + 1].start < oldChangedEnd) j++;
-  j = Math.min(blocks.length - 1, j + 1);
-
-  const startLine = blocks[i].start;
-  const oldEnd = j === blocks.length - 1 ? old.length : blocks[j].end;
-  const newEnd = oldEnd + delta;
-  if (newEnd < lines.length - q || newEnd < startLine) return null;
-
-  const windowText = lines.slice(startLine, newEnd).join('\n');
-  if (FOOTNOTE_REF.test(windowText)) return null;
-  const windowEnv = { atDocStart: startLine === 0 };
-  const fresh = parseBlocks(windowText, windowEnv, newEnd - startLine);
-  // 改动里新写了链接定义或脚注：可能影响窗口外用到它的地方。
-  if (hasGlobal(windowEnv)) return null;
-  // 窗口最后一块是改动后面原样没动的那块。重新解析出来和原来一模一样，说明解析已经收敛，
-  // 后面的块都能直接复用；不一样（比如新写了一个没闭合的代码块，把后面吞了）就整篇重来。
-  if (j < blocks.length - 1) {
-    const last = fresh.at(-1);
-    const was = blocks[j];
-    // 只比内容和起点：块末尾的空行可能被窗口边界截掉（比如列表），结束行以原来的为准。
-    if (!last || last.html !== was.html || last.start + startLine !== was.start + delta) return null;
-    last.end = was.end + delta - startLine;
-  }
-  for (const b of fresh) {
-    b.start += startLine;
-    b.end += startLine;
-  }
-  const tail = blocks.slice(j + 1).map((b) => (delta ? { ...b, start: b.start + delta, end: b.end + delta } : b));
-  return { blocks: blocks.slice(0, i).concat(fresh, tail), totalLines: lines.length, incremental: true };
+  const winStarts = [startOff];
+  for (let k = newWin.indexOf('\n'); k !== -1; k = newWin.indexOf('\n', k + 1)) if (startOff + k + 1 < newEndOff || oldEndLine === starts.length) winStarts.push(startOff + k + 1);
+  const lineDelta = winStarts.length - (oldEndLine - startLine), refCount = prev.refs ? Object.keys(prev.refs).length : 0;
+  const winEnv = { atDocStart: startLine === 0, ...(prev.refs ? { references: { ...prev.refs } } : {}) };
+  const fresh = parseBlocks(newWin.endsWith('\n') && oldEndLine < starts.length ? newWin.slice(0, -1) : newWin, winEnv, winStarts.length);
+  if (winEnv.footnotes || (winEnv.references && Object.keys(winEnv.references).length !== refCount)) return null;
+  if (j < blocks.length - 1) { const last = fresh.at(-1), was = blocks[j]; if (!last || last.html !== was.html || last.start + startLine !== was.start + lineDelta) return null; last.end = was.end + lineDelta - startLine; }
+  for (const b of fresh) { b.start += startLine; b.end += startLine; }
+  const tail = blocks.slice(j + 1).map((b) => (lineDelta ? { ...b, start: b.start + lineDelta, end: b.end + lineDelta } : b));
+  const nextStarts = starts.slice(0, startLine).concat(winStarts); for (let k = oldEndLine; k < starts.length; k++) nextStarts.push(starts[k] + charDelta);
+  return { blocks: blocks.slice(0, i).concat(fresh, tail), totalLines: nextStarts.length, starts: nextStarts, refs: prev.refs, incremental: true };
 }
 
-/**
- * 把 Markdown 渲染成顶层块数组。
- * 每块：html（不含绝对行号，内容不变 html 就不变，可以复用 DOM）、start / end（0 起的源码行号）。
- */
 export function renderBlocks(src) {
-  const lines = src.split('\n');
-  let result = FOOTNOTE_REF.test(src) ? null : renderIncremental(src, lines);
-  let global = false;
-  if (!result) {
-    const env = {};
-    result = { blocks: parseBlocks(src, env, lines.length), totalLines: lines.length };
-    global = hasGlobal(env) || FOOTNOTE_REF.test(src);
-    // 增量解析时缓存只进不出，整篇解析后再清掉用不到的。
-    cache.rotate();
-  }
-  previous = { lines, blocks: result.blocks, global };
-  return result;
+  let result = renderIncremental(src);
+  if (!result) { const starts = [0], env = {}; for (let i = src.indexOf('\n'); i !== -1; i = src.indexOf('\n', i + 1)) starts.push(i + 1); result = { blocks: parseBlocks(src, env, starts.length), totalLines: starts.length, starts, refs: env.references ?? null }; prevCache = nextCache; nextCache = new Map(); }
+  previous = { src, starts: result.starts, blocks: result.blocks, refs: result.refs }; return result;
 }
 
-/**
- * 全篇的标题 id，返回每块的 id 列表。
- * 和 GitHub 一样：重名的依次加 -1、-2；生成的 id 如果已经被占用（另一个叫「a-1」的标题、作者手写的 id），继续往后加。
- * 按全篇的块算，不看页面上哪些块有内容，所以删标题、滚动都不会让编号乱掉。
- */
 export function assignHeadingIds(blocks) {
-  const used = new Set();
-  for (const block of blocks) for (const id of block.ids) used.add(id);
-  const counts = new Map();
-  return blocks.map((block) =>
-    block.slugs.map((slug) => {
-      let n = counts.get(slug) ?? 0;
-      let id = n ? `${slug}-${n}` : slug;
-      while (used.has(id)) id = `${slug}-${++n}`;
-      counts.set(slug, n + 1);
-      used.add(id);
-      return id;
-    }),
-  );
+  const used = new Set(), counts = new Map(); for (const b of blocks) for (const id of b.ids) used.add(id);
+  return blocks.map((b) => b.slugs.length ? b.slugs.map((slug) => { let n = counts.get(slug) ?? 0, id = n ? `${slug}-${n}` : slug; while (used.has(id)) id = `${slug}-${++n}`; counts.set(slug, n + 1); used.add(id); return id; }) : EMPTY);
 }
-
-/**
- * 锚点在第几块：Markdown 标题看最终 id（headingIds 是 assignHeadingIds 的结果），原生 HTML 和脚注看 block.ids。
- * 大文档里没显示出来的块，DOM 里还找不到这个锚点，要靠它先定位到块。找不到返回 -1。
- */
-export function anchorBlockIndex(blocks, headingIds, id) {
-  for (let k = 0; k < blocks.length; k++) {
-    if (headingIds[k]?.includes(id) || blocks[k].ids.includes(id)) return k;
-  }
-  return -1;
-}
-
-/** 换文档时调用，避免拿上一个文档做增量。 */
-export function resetBlocks() {
-  previous = null;
-}
+export const anchorBlockIndex = (blocks, headingIds, id) => { for (let k = 0; k < blocks.length; k++) if (headingIds[k]?.includes(id) || blocks[k].ids.includes(id)) return k; return -1; };
+export function resetBlocks() { previous = null; }
