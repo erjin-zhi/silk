@@ -6,3 +6,4 @@ build/
 build.nosync/
 web/node_modules
 web/node_modules.nosync/
+docs/images/originals/

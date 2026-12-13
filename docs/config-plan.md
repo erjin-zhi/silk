@@ -164,18 +164,18 @@ model = "deepseek-chat"
 图片模板功能还没发布（`Templates/`、`ImageTemplate.swift` 都未提交），直接改，不用做迁移。
 
 - 删除 JSON 模板文件和个人模板目录（`~/Library/Application Support/Silk/Templates/`）的全部逻辑。
-- 内置的 5 个模板（雾蓝、专业汇报、星途径、暖笺、素白）改写成 `default-config.toml` 里的 `[[image-template]]`，字段和取值范围与现在 `ImageTemplate` 的校验一致，键名改成 kebab-case，颜色拍平：
+- 内置的 5 个模板（雾蓝、专业汇报、卡片贴纸模板、暖笺、素白）改写成 `default-config.toml` 里的 `[[image-template]]`，字段和取值范围与现在 `ImageTemplate` 的校验一致，键名改成 kebab-case，颜色拍平：
 
 ```toml
 [[image-template]]
-name = "星途径"            # 名称即标识，在同类里唯一
+name = "示例模板"          # 名称即标识，在同类里唯一
 layout = "report"          # plain / card / report
 decoration = "none"        # none / mist / hills / band
 font = "sans"              # sans / serif
 font-size = 18             # 14–24
 line-height = 1.76         # 1.4–2.2
 padding = 48               # 24–80
-sticker = "xiaoxin.png"    # 相对路径按这份配置文件所在目录解析；也可以写绝对路径或 ~/ 开头
+sticker = "sticker.png"    # 相对路径按这份配置文件所在目录解析；也可以写绝对路径或 ~/ 开头
 # header-sticker = ""
 text-color = "#20324F"
 secondary-color = "#516580"
@@ -196,7 +196,7 @@ highlight-color = "#FFE9A2"
 图片模板、AI 方向、AI 风格三类都用同一套规则（写成一个通用函数）：
 
 1. 先放内置项（`builtin-xxx = false` 时没有内置项）。
-2. 用户写的项和某个内置项同名：**逐字段覆盖**，没写的字段沿用内置值，位置不变。所以只改星途径的强调色，写 `name` 和 `accent-color` 两行就够了。
+2. 用户写的项和某个内置项同名：**逐字段覆盖**，没写的字段沿用内置值，位置不变。所以只改某个内置模板的强调色，写 `name` 和 `accent-color` 两行就够了。
 3. 用户写的新名字：按文件里的顺序排在内置项后面。
 4. 任一项写 `enabled = false`：不显示。
 5. 用户文件里同名写了两次：保留第一个，记问题。
@@ -214,7 +214,7 @@ highlight-color = "#FFE9A2"
 
 ### 4.3 文件调整
 
-- `Templates/*.json` 删除；`Templates/xiaoxin.png` 移到 `Resources/Config/xiaoxin.png`。
+- `Templates/*.json` 删除；`Templates/` 里的贴纸 PNG 移到 `Resources/Config/`。
 - `Templates/README.md` 和 `Templates/Previews/` 保留作为说明和预览图，README 改成讲 `[[image-template]]` 写法（字段表沿用现在的，键名换成 kebab-case）。
 - `scripts/build-app.sh`：去掉 `Templates/` 的 rsync，改为把 `Resources/Config/` 整个拷进 `Contents/Resources/Config/`。
 - `Tests/SilkTests/ImageTemplateTests.swift` 改成测配置里的模板（校验范围、合并规则、贴纸路径解析、PNG 检查），原有的校验用例保留意思。
@@ -377,7 +377,7 @@ App 菜单「Silk」改为：
 | `EnvironmentValue.swift` | `env:` 取值：进程环境 → 登录 shell，超时、缓存（5.1） |
 | `Resources/Config/default-config.toml` | 默认配置兼参考文档 |
 | `Resources/Config/config-template.toml` | 首次生成的骨架 |
-| `Resources/Config/xiaoxin.png` | 星途径模板贴纸 |
+| `Resources/Config/*.png` | 内置模板贴纸 |
 
 要改的现有文件：`MainMenu.swift`（新菜单项；给每个带快捷键的菜单项设 `identifier`，为 6.2 做准备）、`AppDelegate.swift`（载入配置、菜单动作、外观）、`DocumentViewController.swift`（模式、缩放、字号读配置，按 3.2 规则）、`MarkdownHighlighter.swift`（自定义字体）、`RecentItems.swift`（条数读配置）、`WorkspaceWindowController.swift`（`openLink` 按 `[link]` 处理，判断逻辑抽成纯函数）、`ImageTemplate.swift` / `ImageExportSheet.swift`（第 4 节）、`scripts/build-app.sh`、`README.md`。
 
@@ -451,7 +451,7 @@ App 菜单「Silk」改为：
 - [ ] 写一半的多行字符串保存：已生效的设置不被打回默认。
 - [ ] `[recent] files = 3`：最近打开只剩 3 个文件。
 - [ ] `[link] browser = "Safari"`（默认浏览器不是 Safari 时）：网页链接在 Safari 打开；写一个不存在的浏览器名，报问题并用默认浏览器。
-- [ ] 配置里只写 `name = "星途径"` 和 `accent-color`：导出图片里星途径只变了强调色；`enabled = false` 后星途径消失；新增一个模板排在最后。
+- [ ] 配置里只写某个内置模板的 `name` 和 `accent-color`：导出图片里它只变了强调色；`enabled = false` 后它消失；新增一个模板排在最后。
 - [ ] 「拷贝当前模板配置」粘进配置、改名后，出现一个新模板，外观和原模板一样。
 - [ ] 把 `[[ai.provider]]` 挪进 `secrets.toml`，主文件写 `config-file = ["secrets.toml"]`：模型照常可用；改 `secrets.toml` 保存后自动生效；`secrets.toml` 权限被修正为 600。
 - [ ] `config-file = ["nope.toml"]` 报问题，`["?nope.toml"]` 不报；两个文件互相引用时报循环且不卡死。

@@ -5,12 +5,12 @@
 | [专业汇报](../Resources/Config/default-config.toml) | [新途径·汇报](../Resources/Config/default-config.toml) |
 | --- | --- |
 | [![专业汇报预览](Previews/report.png)](Previews/report.png) | [![新途径·汇报预览](Previews/xintujing-report.png)](Previews/xintujing-report.png) |
-| 白底、墨色标题和钢蓝小标题 | 企业蓝 `#0054FF`，页尾[小新指引贴纸](../Resources/Config/xiaoxin-guide.png)，无 Logo |
+| 白底、墨色标题和钢蓝小标题 | 亮蓝 `#0054FF`，页尾卡通贴纸 |
 
 | [新途径·卡片](../Resources/Config/default-config.toml) | [新途径·通知](../Resources/Config/default-config.toml) |
 | --- | --- |
 | [![新途径·卡片预览](Previews/xintujing-card.png)](Previews/xintujing-card.png) | [![新途径·通知预览](Previews/xintujing-notice.png)](Previews/xintujing-notice.png) |
-| 浅蓝渐变卡片，页尾[小新抱心贴纸](../Resources/Config/xiaoxin-heart.png)，无 Logo | 顶部企业蓝色带，右上角[小新跳跃贴纸](../Resources/Config/xiaoxin-jump.png)，无 Logo |
+| 浅蓝渐变卡片，页尾卡通贴纸 | 顶部亮蓝色带，右上角卡通贴纸 |
 
 | [雾蓝](../Resources/Config/default-config.toml) | [暖笺](../Resources/Config/default-config.toml) | [素白](../Resources/Config/default-config.toml) |
 | --- | --- | --- |
@@ -22,11 +22,11 @@
 
 「A4 分页」保留模板字号、行高、字体和标题样式。四周统一留 48 pt，卡片去掉渐变边框和阴影，纸面使用 `paper-color`。丝带、远山或色带仅在第一页顶部出现，`header-sticker` 跟随标题区。`sticker` 只出现一次，留在全文末尾，空间不够时随末段一起移到下一页。
 
-图片和 PDF 各自记住上次导出的模板。要让 PDF 默认用「新途径·汇报」并按 A4 分页，可在配置中写入以下内容。
+图片和 PDF 各自记住上次导出的模板。要让 PDF 默认用「专业汇报」并按 A4 分页，可在配置中写入以下内容。
 
 ```toml
 [pdf-export]
-template = "新途径·汇报"
+template = "专业汇报"
 page = "a4"  # 整页用 "long"
 ```
 
@@ -66,11 +66,11 @@ fill-color = "#ECF6F3"
 
 ## 把模板放在单独的文件里
 
-用顶层的 `config-file` 就能把模板、写作方向与风格、模型与 Key 分开存放。下面四个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
+用顶层的 `config-file` 就能把模板、模型与 Key 分开存放。下面三个文件放在同一目录。`?` 表示文件可以不存在，`secrets.toml` 在这个例子里是必需的。
 
 ```toml
 # ~/.config/silk/config.toml
-config-file = ["?templates.toml", "?ai.toml", "secrets.toml"]
+config-file = ["?templates.toml", "secrets.toml"]
 mode = "split"
 ```
 
@@ -83,19 +83,8 @@ accent-color = "#15675C"
 sticker = "logo.png"  # 放在 templates.toml 旁边，没有贴纸就删掉这一行
 
 [[image-template]]
-name = "新途径·汇报"
+name = "专业汇报"
 accent-color = "#15675C"  # 只覆盖这款内置模板的强调色
-```
-
-```toml
-# ~/.config/silk/ai.toml
-[[ai.action]]
-name = "周报摘要"
-prompt = "按项目列出本周结论和待办，保留关键数字。"
-
-[[ai.style]]
-name = "团队简报"
-prompt = "先给结论，每个项目单独一段，用短句说明进展。"
 ```
 
 ```toml
@@ -114,4 +103,4 @@ api-key = "env:DEEPSEEK_API_KEY"
 
 ## 随应用分发
 
-内置模板和贴纸在 [Resources/Config](../Resources/Config/)，打包时一起复制。预览图保留在本目录的 `Previews/` 中。模板不执行脚本，也不接受任意 HTML 或 CSS。新途径模板使用的小新都是基于标准形象制作的衍生贴纸。
+内置模板和贴纸在 [Resources/Config](../Resources/Config/)，打包时一起复制。预览图保留在本目录的 `Previews/` 中。模板不执行脚本，也不接受任意 HTML 或 CSS。

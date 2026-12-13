@@ -18,7 +18,7 @@
 - 除主视觉外，**界面截图必须是应用真实运行后截下来的**，不要用 AI 生成、手绘或拼贴冒充界面。截图里不能出现真实姓名、邮箱、客户名、API Key、私人文件路径。
 - 截图统一用浅色外观、中文界面、`fixtures/showcase.md` 的内容，窗口圆角和系统阴影保留，背景透明或纯 `#F7F8FA`。
 - PNG，sRGB，2 倍像素密度（窗口逻辑尺寸 1200 × 750）。
-- 主视觉里不要出现小新、新途径 Logo 或企业蓝 `#0054FF`；Silk 是独立产品，只沿用应用自己的雾蓝配色。
+- 主视觉不要出现任何吉祥物、Logo 或高饱和亮蓝；只沿用应用自己的雾蓝配色。
 - 生成图不要出现文字、字母、数字、Logo、水印。需要文字时另做图层，避免模型把字写错。
 
 ## 1. 主视觉（生成图）
@@ -75,13 +75,13 @@ swift scripts/debug.swift action=windowSnapshot which=sheet path=docs/images/rea
 
 不要重新生成模板图，直接用仓库里已经验收过的预览图拼合：
 
-- `Templates/Previews/xintujing-report.png`
-- `Templates/Previews/xintujing-card.png`
-- `Templates/Previews/xintujing-notice.png`
+- `Templates/Previews/mist.png`
+- `Templates/Previews/paper.png`
+- `Templates/Previews/plain.png`
 
-三张等宽横排，间距 40 px，圆角 18 px，浅色背景 `#F7F8FA`，整体 2160 × 760，底部留 40 px。可以加极简的名称标签（新途径·汇报 / 新途径·卡片 / 新途径·通知），字体用系统中文黑体，字号 28 px，颜色 `#1F2F4A`。不要拉伸变形，不要改模板本身的配色和贴纸。
+三张等宽横排，间距 40 px，圆角 18 px，浅色背景 `#F7F8FA`，整体 2160 × 760，底部留 40 px。可以加极简的名称标签（雾蓝 / 暖笺 / 素白），字体用系统中文黑体，字号 28 px，颜色 `#1F2F4A`。不要拉伸变形，不要改模板本身的配色和贴纸。
 
-验收：三张预览的宽度一致，贴纸完整，没有被裁切；标签不压住内容。
+验收：三张预览的宽度一致，没有被裁切；标签不压住内容。
 
 ## 交付
 
