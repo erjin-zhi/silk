@@ -46,6 +46,30 @@ import WebKit
             """)
     }
 
+    @Test func rewriteShowsOnlyChangedPartsWithColorsAndClickableCounter() async throws {
+        _ = NSApplication.shared
+        let view = RenderedComparison(frame: NSRect(x: 0, y: 0, width: 660, height: 300))
+        let paras = (1...12).map { "第 \($0) 段，原来的说法。" }, text = paras.joined(separator: "\n\n")
+        let start = (text as NSString).range(of: "第 4 段"), end = (text as NSString).range(of: "第 9 段，原来的说法。")
+        let range = NSRange(location: start.location, length: NSMaxRange(end) - start.location)
+        let result = (text as NSString).substring(with: range).replacingOccurrences(of: "第 4 段，原来的说法。", with: "第 4 段，新的说法。")
+            .replacingOccurrences(of: "第 9 段，原来的说法。", with: "第 9 段，换个讲法。")
+        view.show(.rewrite(text, range: range, result: result, base: .temporaryDirectory))
+        try await ready(view)
+        try await check(view, """
+            const rows = [...document.querySelectorAll('.comparison-row')], gaps = document.querySelectorAll('.comparison-gap');
+            const count = document.querySelector('.comparison-count'), word = document.querySelector('.comparison-before .comparison-word');
+            const ok = rows.length === 6 && gaps.length === 3 && !document.querySelector('main').textContent.includes('第 1 段')
+                && count.textContent === '第 1 / 2 处变化' && document.querySelectorAll('.comparison-active').length === 1
+                && getComputedStyle(word).textDecorationLine === 'line-through'
+                && getComputedStyle(document.querySelector('.comparison-after .comparison-word')).backgroundColor !== 'rgba(0, 0, 0, 0)';
+            count.click();
+            const next = count.textContent === '第 2 / 2 处变化' && document.querySelector('.comparison-active').textContent.includes('第 9 段');
+            gaps[0].querySelector('button').click();
+            return ok && next && document.querySelectorAll('.comparison-gap').length === 2 && document.querySelector('main').textContent.includes('第 1 段');
+            """)
+    }
+
     @Test func diskVersionsRenderAsTablesAndCanSwitchToSource() async throws {
         _ = NSApplication.shared
         let before = "| 任务 | 状态 |\n|---|---|\n| 交付 | 准备中 |"

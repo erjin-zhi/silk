@@ -57,3 +57,12 @@ test('同一段里多处改写保留中间未变的统计数字', () => {
   }
   assert.deepEqual(changedRanges('👩‍💻完成 18 项', '👩‍💻完成 28 项'), { before: [[8, 9]], after: [[8, 9]] });
 });
+
+test('只保留改动和前后各一段，其余未改动的折叠起来', async () => {
+  const { foldRows } = await import('../src/comparison.js');
+  const rows = [0, 0, 0, 1, 0, 0, 0, 0, 1, 0].map((c, i) => ({ i, changed: !!c }));
+  const shape = foldRows(rows, 1).map((x) => (x.hidden ? `折${x.hidden.length}` : x.row.i));
+  assert.deepEqual(shape, ['折2', 2, 3, 4, '折2', 7, 8, 9]);
+  assert.deepEqual(foldRows(rows, null).length, rows.length);
+  assert.deepEqual(foldRows(rows.map((r) => ({ ...r, changed: false })), 1).map((x) => x.hidden?.length), [10]);
+});

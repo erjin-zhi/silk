@@ -60,3 +60,17 @@ export function changedRanges(before, after) {
   }
   return ranges;
 }
+
+// 只留改动和前后各 context 段，其余连续未改动的段落折成一段 { hidden: [...] }。context 为 null 时全部保留。
+export function foldRows(rows, context) {
+  if (context == null) return rows.map((row) => ({ row }));
+  const keep = rows.map(() => false);
+  rows.forEach((r, i) => { if (r.changed) for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) keep[k] = true; });
+  const out = [];
+  for (let i = 0; i < rows.length; ) {
+    if (keep[i]) { out.push({ row: rows[i++] }); continue; }
+    const hidden = []; while (i < rows.length && !keep[i]) hidden.push(rows[i++]);
+    out.push({ hidden });
+  }
+  return out;
+}

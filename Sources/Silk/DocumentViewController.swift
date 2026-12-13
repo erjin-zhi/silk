@@ -24,7 +24,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     private(set) lazy var previewAIButton = SelectionAIButton(target: self, action: #selector(aiButtonTapped(_:)))
     private var editorItem: NSSplitViewItem!, previewItem: NSSplitViewItem!, session: DocumentSession?, comparing: DocumentSession?
     private var printRenderer: PrintRenderer?, rewriting: RewriteTarget?, autosaveWork: DispatchWorkItem?
-    private var previewTopLine: Double = 0, positions: [URL: Double] = [:], editorDrivingUntil: TimeInterval = 0, applyingRewrite = false, bannerState = BannerState.hidden
+    private var previewSelection: SelectionRects?, previewTopLine: Double = 0, positions: [URL: Double] = [:], editorDrivingUntil: TimeInterval = 0, applyingRewrite = false, bannerState = BannerState.hidden
 
     var fileURL: URL? { session?.url }
     private(set) var isDirty = false { didSet { onDirtyChange?(isDirty) } }
@@ -74,7 +74,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         editor.textView.delegate = self; editor.textView.isEditable = false
         editor.onScroll = { [weak self] in self?.editorDidScroll($0) }; preview.onScroll = { [weak self] in self?.previewDidScroll($0) }
         preview.onClick = { [weak self] in self?.previewDidClick($0) }; preview.onLink = { [weak self] u, w in self?.onOpenLink?(u, w) }
-        preview.webView.onContextMenu = { [weak self] in self?.addPreviewActions(to: $0) }; preview.onSelection = { [weak self] e, s in self?.previewSelectionChanged(e, same: s) }
+        preview.webView.onContextMenu = { [weak self] in self?.addPreviewActions(to: $0) }; preview.onSelection = { [weak self] r, s in self?.previewSelectionChanged(r, same: s) }
         editor.textView.addSubview(editorAIButton); preview.webView.addSubview(previewAIButton)
         NotificationCenter.default.addObserver(self, selector: #selector(editorScrolled), name: NSView.boundsDidChangeNotification, object: editor.contentView)
         preview.setZoom(zoom)
@@ -256,25 +256,26 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         return captureRewrite(selection: sel != nil, selectedRange: sel)
     }
 
+    /// 选区在屏幕上可见的那一块外框。小窗以它为锚点，弹出时绕开它，不压住选中的文字。
     func rewriteSelectionRect(previewContext: PreviewContext?) -> (view: NSView, rect: NSRect)? {
-        guard previewContext == nil, mode != .read else { return nil }
-        let tv = editor.textView, range = tv.selectedRange(); guard range.length > 0, let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
-        let g = lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil), o = tv.textContainerOrigin
-        let rect = lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: o.x, dy: o.y).intersection(tv.visibleRect)
+        if let ctx = previewContext {
+            let web = preview.webView; guard ctx.selected, mode != .source, let box = previewSelection?.bounds else { return nil }
+            let rect = box.intersection(web.unobscuredBounds); return rect.isNull || rect.isEmpty ? nil : (web, rect)
+        }
+        guard mode != .read else { return nil }
+        let tv = editor.textView; guard let rect = selectionRects(in: tv, range: tv.selectedRange())?.bounds.intersection(editorVisibleRect) else { return nil }
         return rect.isNull || rect.isEmpty ? nil : (tv, rect)
     }
 
     func rewriteAnchor(previewContext: PreviewContext?) -> (view: NSView, rect: NSRect) {
         let web = preview.webView
+        if let sel = rewriteSelectionRect(previewContext: previewContext) { return sel }
         if previewContext != nil || mode == .read {
-            if previewContext != nil, let pt = web.lastContextPoint, web.bounds.contains(pt) { return (web, NSRect(x: pt.x - 1, y: pt.y - 1, width: 2, height: 2)) }
-            return (web, NSRect(x: web.bounds.midX - 1, y: web.bounds.minY + 40, width: 2, height: 2))
+            if previewContext != nil, let pt = web.lastContextPoint, web.unobscuredBounds.contains(pt) { return (web, NSRect(x: pt.x - 1, y: pt.y - 1, width: 2, height: 2)) }
+            return (web, NSRect(x: web.unobscuredBounds.midX - 1, y: web.unobscuredBounds.minY + 40, width: 2, height: 2))
         }
-        let tv = editor.textView, vis = tv.visibleRect, fallback = (tv as NSView, NSRect(x: vis.midX - 1, y: vis.minY + 40, width: 2, height: 2)), range = tv.selectedRange()
-        guard range.length > 0 else { return fallback }
-        if let end = selectionEndRect(in: tv, range: range), vis.intersects(end) { return (tv, end) }
-        guard let shown = rewriteSelectionRect(previewContext: nil)?.rect else { return fallback }
-        return (tv, NSRect(x: shown.maxX - 20, y: shown.maxY - 20, width: 20, height: 20))
+        let vis = editorVisibleRect
+        return (editor.textView, NSRect(x: vis.midX - 1, y: vis.minY + 40, width: 2, height: 2))
     }
 
     func rewriteTarget(selection: Bool) -> RewriteTarget? { guard let rewriting, isCurrent(rewriting) else { return nil }; return captureRewrite(selection: selection, selectedRange: rewriting.selectedRange) }
@@ -328,21 +329,46 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     func updateEditorAIButton() {
         let tv = editor.textView, range = tv.selectedRange()
-        guard canShowAIButton, mode != .read, range.length > 0, !tv.isTrackingMouse, let end = selectionEndRect(in: tv, range: range), tv.visibleRect.intersects(end) else { editorAIButton.isHidden = true; return }
-        editorAIButton.frame = SelectionAIButton.frame(below: end, in: tv.visibleRect, flipped: tv.isFlipped); editorAIButton.isHidden = false
+        guard canShowAIButton, mode != .read, range.length > 0, !tv.isTrackingMouse, let sel = selectionRects(in: tv, range: range), editorVisibleRect.intersects(sel.end) else { editorAIButton.isHidden = true; return }
+        editorAIButton.frame = SelectionAIButton.frame(for: sel, in: editorVisibleRect, flipped: tv.isFlipped); editorAIButton.isHidden = false
     }
 
     func selectionEndRect(in textView: NSTextView, range: NSRange) -> NSRect? {
         guard let lm = textView.layoutManager, let tc = textView.textContainer else { return nil }
-        let ns = textView.string as NSString; var end = NSMaxRange(range)
-        while end > range.location, let s = UnicodeScalar(ns.character(at: end - 1)), CharacterSet.whitespacesAndNewlines.contains(s) { end -= 1 }
+        let ns = textView.string as NSString, end = trimmedEnd(ns, range)
         guard end > range.location else { return nil }
         let g = lm.glyphRange(forCharacterRange: ns.rangeOfComposedCharacterSequence(at: end - 1), actualCharacterRange: nil), o = textView.textContainerOrigin
         return lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: o.x, dy: o.y)
     }
 
-    private func previewSelectionChanged(_ end: NSRect?, same: Bool = false) {
-        let web = preview.webView
+    /// 编辑器里没被工具栏挡住的可见区域（textView 坐标）。
+    private var editorVisibleRect: NSRect {
+        let tv = editor.textView, vis = tv.visibleRect
+        let top = tv.convert(NSPoint(x: 0, y: editor.contentView.bounds.minY + editor.contentInsets.top), from: editor.documentView === tv ? nil : editor.contentView).y
+        let clipped = editor.documentView === tv ? max(vis.minY, editor.contentView.bounds.minY + editor.contentInsets.top) : max(vis.minY, top)
+        return NSRect(x: vis.minX, y: clipped, width: vis.width, height: max(0, vis.maxY - clipped))
+    }
+
+    /// 末尾字的位置和整块选区的外框（去掉末尾空白），都是 textView 坐标。
+    func selectionRects(in textView: NSTextView, range: NSRange) -> SelectionRects? {
+        guard let end = selectionEndRect(in: textView, range: range), let lm = textView.layoutManager, let tc = textView.textContainer else { return nil }
+        let o = textView.textContainerOrigin, vis = textView.visibleRect.offsetBy(dx: -o.x, dy: -o.y)
+        let sel = lm.glyphRange(forCharacterRange: NSRange(location: range.location, length: trimmedEnd(textView.string as NSString, range) - range.location), actualCharacterRange: nil)
+        let shownGlyphs = lm.glyphRange(forBoundingRect: vis, in: tc), shown = NSIntersectionRange(sel, shownGlyphs)
+        // 只量可见的那段，全选长文档也不用排完整篇；选区延伸到可见区外时，外框顺着延伸到可见区边缘。
+        var box = shown.length > 0 ? lm.boundingRect(forGlyphRange: shown, in: tc) : end.offsetBy(dx: -o.x, dy: -o.y)
+        if sel.location < shown.location { box = box.union(NSRect(x: box.minX, y: vis.minY, width: box.width, height: 0)) }
+        if NSMaxRange(sel) > NSMaxRange(shown) { box = box.union(NSRect(x: box.minX, y: vis.maxY, width: box.width, height: 0)) }
+        return SelectionRects(end: end, bounds: box.offsetBy(dx: o.x, dy: o.y))
+    }
+    private func trimmedEnd(_ ns: NSString, _ range: NSRange) -> Int {
+        var end = NSMaxRange(range)
+        while end > range.location, let s = UnicodeScalar(ns.character(at: end - 1)), CharacterSet.whitespacesAndNewlines.contains(s) { end -= 1 }
+        return end
+    }
+
+    private func previewSelectionChanged(_ sel: SelectionRects?, same: Bool = false) {
+        let web = preview.webView; previewSelection = sel; let end = sel?.end
         if let end, !same, isRewriting, mode != .source, let session {
             let source = text
             preview.contextTarget(source: source, current: true) { [weak self] ctx in
@@ -350,8 +376,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
                 web.setContextPoint(NSPoint(x: end.maxX, y: end.maxY)); self.onRewriteSelectionChange?(ctx, true)
             }
         }
-        guard let end, canShowAIButton, mode != .source else { previewAIButton.isHidden = true; return }
-        previewAIButton.frame = SelectionAIButton.frame(below: end, in: web.bounds, flipped: web.isFlipped); previewAIButton.isHidden = false
+        guard let sel, canShowAIButton, mode != .source else { previewAIButton.isHidden = true; return }
+        previewAIButton.frame = SelectionAIButton.frame(for: sel, in: web.unobscuredBounds, flipped: web.isFlipped); previewAIButton.isHidden = false
     }
 
     func hideAIButtons() { editorAIButton.isHidden = true; previewAIButton.isHidden = true }

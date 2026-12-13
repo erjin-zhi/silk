@@ -7,7 +7,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var modeGroup: NSToolbarItemGroup?, scanned = false, closeWithoutAsking = false
     private lazy var quickOpenPanel = QuickOpenPanel()
     private(set) lazy var searchPanel = FolderSearchPanel()
-    private(set) weak var rewritePopover: NSPopover?
+    private(set) var rewritePanel: NSPanel?
     var saveDirectory: URL?, onClose: (() -> Void)?, onStateChange: (() -> Void)?, onDraftSaved: ((URL) -> Void)?, onNewDraft: ((WorkspaceWindowController) -> Void)?
 
     enum DraftChoice { case save, delete, cancel }
@@ -186,26 +186,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     @objc func aiRewrite(_ sender: Any?) { presentRewrite() }
 
     func presentRewrite(instruction: String = "", previewContext: PreviewContext? = nil) {
-        guard let window, window.attachedSheet == nil, rewritePopover == nil, let target = docView.beginRewrite(previewContext: previewContext) else { return }
+        guard let window, window.attachedSheet == nil, rewritePanel == nil, let target = docView.beginRewrite(previewContext: previewContext) else { return }
         docView.hideAIButtons()
-        let content = AIRewritePopover(document: docView, target: target, instruction: instruction), pop = NSPopover()
-        pop.behavior = .transient; pop.animates = false; pop.contentViewController = content; pop.delegate = content; content.presentingPopover = pop; rewritePopover = pop
-        content.onClose = { [weak self, weak pop] in if self?.rewritePopover === pop { self?.rewritePopover = nil } }
-        let anchor = docView.rewriteAnchor(previewContext: previewContext)
-        pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
-        if let frame = content.view.window?.frame, let anchorWin = anchor.view.window {
-            let sel = docView.rewriteSelectionRect(previewContext: previewContext) ?? anchor
-            let pt = anchorWin.convertPoint(toScreen: sel.view.convert(NSPoint(x: sel.rect.midX, y: sel.rect.midY), to: nil))
-            let dx = pt.x - frame.midX, dy = pt.y - frame.midY, angle = atan2(dy, dx), tilt = CGFloat.pi * 25 / 180
-            content.glowStartAngle = abs(abs(angle) - .pi / 2) >= tilt ? angle : (dy >= 0 ? .pi / 2 : -.pi / 2) + (dx >= 0 ? -1 : 1) * (dy >= 0 ? 1 : -1) * tilt
-        }
+        let content = AIRewritePopover(document: docView, target: target, instruction: instruction)
+        let panel = content.present(in: window, anchor: docView.rewriteAnchor(previewContext: previewContext)); rewritePanel = panel
+        content.onClose = { [weak self, weak panel] in if let self, self.rewritePanel === panel { self.rewritePanel = nil } }
     }
 
     private func rewriteSelectionChanged(previewContext: PreviewContext?, focus: Bool) {
-        guard let pop = rewritePopover, pop.isShown, let c = pop.contentViewController as? AIRewritePopover, c.followSelection(previewContext: previewContext) else { return }
-        let anchor = docView.rewriteAnchor(previewContext: previewContext)
-        pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
-        if focus, let w = c.view.window { w.makeKey(); w.makeFirstResponder(c.instruction) }
+        guard let panel = rewritePanel, panel.isVisible, let c = panel.contentViewController as? AIRewritePopover, c.followSelection(previewContext: previewContext) else { return }
+        c.place(docView.rewriteAnchor(previewContext: previewContext))
+        if focus { panel.makeKey(); panel.makeFirstResponder(c.instruction) }
     }
 
     @objc func compareWithDisk(_ sender: Any?) {
@@ -243,7 +234,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         case #selector(revealInFinder(_:)), #selector(findInFolder(_:)): return !isDraft
         case #selector(printDocument(_:)), #selector(exportHTML(_:)): return docView.fileURL != nil
         case #selector(exportImage(_:)), #selector(exportPDF(_:)), #selector(exportWord(_:)): return canPreviewExport
-        case #selector(aiRewrite(_:)): return window?.attachedSheet == nil && rewritePopover == nil && docView.canRewrite
+        case #selector(aiRewrite(_:)): return window?.attachedSheet == nil && rewritePanel == nil && docView.canRewrite
         case #selector(compareWithDisk(_:)): return !isDraft && docView.fileURL != nil
         case #selector(editorFontBigger(_:)): return docView.editorFontSize < DocumentViewController.editorFontSizeRange.upperBound
         case #selector(editorFontSmaller(_:)): return docView.editorFontSize > DocumentViewController.editorFontSizeRange.lowerBound
@@ -266,7 +257,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         docView.confirmLeaving { [weak self] ok in if decided == nil { decided = ok } else if ok { self?.window?.close() } }
         if let decided { return decided }; decided = false; return false
     }
-    func windowWillClose(_ n: Notification) { if isDraft, draftIsEmpty, let d = docView.fileURL { drafts.delete(d) } else if !closeWithoutAsking { docView.saveIfNeeded() }; workspace.stop(); onClose?() }
+    func windowWillClose(_ n: Notification) { rewritePanel?.close(); if isDraft, draftIsEmpty, let d = docView.fileURL { drafts.delete(d) } else if !closeWithoutAsking { docView.saveIfNeeded() }; workspace.stop(); onClose?() }
     func windowDidResignKey(_ n: Notification) { docView.saveIfNeeded() }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {

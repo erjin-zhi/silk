@@ -58,17 +58,26 @@ import Testing
         #expect(glow.superview == nil && !glow.isPlaying)
     }
 
-    @Test func AI按钮放在选区末尾右下方且不出可见范围() {
+    @Test func AI按钮放在选区末尾右下方且不压住选区() {
         let size = SelectionAIButton.size
         let visible = NSRect(x: 0, y: 0, width: 600, height: 400)
-        let end = NSRect(x: 200, y: 100, width: 14, height: 20)
-        let below = SelectionAIButton.frame(below: end, in: visible, flipped: true)
-        #expect(below.minX == end.maxX + 2 && below.minY == end.maxY + 4 && below.size == size)
-        let bottom = SelectionAIButton.frame(below: NSRect(x: 200, y: 385, width: 14, height: 14), in: visible, flipped: true)
-        #expect(bottom.maxY <= 385)
-        let right = SelectionAIButton.frame(below: NSRect(x: 590, y: 100, width: 10, height: 20), in: visible, flipped: true)
+        // 三行选区：最后一行到 x=214 为止。按钮在末尾字右下方，整块选区下面。
+        let end = NSRect(x: 200, y: 140, width: 14, height: 20), box = NSRect(x: 20, y: 100, width: 560, height: 60)
+        let below = SelectionAIButton.frame(for: .init(end: end, bounds: box), in: visible, flipped: true)
+        #expect(below.minX == end.maxX + 2 && below.minY == box.maxY + 4 && below.size == size)
+        // 末尾矩形不在最底下（预览里的边框矩形）也照样落在整块选区外。
+        let odd = SelectionAIButton.frame(for: .init(end: NSRect(x: 200, y: 110, width: 14, height: 20), bounds: box), in: visible, flipped: true)
+        #expect(!odd.intersects(box))
+        // 下方放不下：去选区上方，不退回选区里面。
+        let lowBox = NSRect(x: 20, y: 300, width: 560, height: 90), lowEnd = NSRect(x: 200, y: 370, width: 14, height: 20)
+        let above = SelectionAIButton.frame(for: .init(end: lowEnd, bounds: lowBox), in: visible, flipped: true)
+        #expect(above.maxY <= lowBox.minY && !above.intersects(lowBox))
+        // 选区占满可见区：贴到末行右侧。
+        let full = SelectionAIButton.frame(for: .init(end: NSRect(x: 200, y: 200, width: 14, height: 20), bounds: visible), in: visible, flipped: true)
+        #expect(full.minX >= 214 && full.maxX <= visible.maxX - 2)
+        let right = SelectionAIButton.frame(for: .init(end: NSRect(x: 590, y: 100, width: 10, height: 20), bounds: NSRect(x: 590, y: 100, width: 10, height: 20)), in: visible, flipped: true)
         #expect(right.maxX <= visible.maxX - 2)
-        let cocoa = SelectionAIButton.frame(below: end, in: visible, flipped: false)
+        let cocoa = SelectionAIButton.frame(for: .init(end: end, bounds: end), in: visible, flipped: false)
         #expect(cocoa.maxY == end.minY - 4)
     }
 
@@ -91,6 +100,11 @@ import Testing
         #expect(!button.isHidden)
         let end = try #require(doc.selectionEndRect(in: textView, range: textView.selectedRange()))
         #expect(button.frame.minX >= end.maxX && button.frame.minY >= end.maxY)
+        // 多行选区：按钮在最后一行右下方，不压住任何一行。
+        textView.setSelectedRange(NSRange(location: 0, length: (doc.text as NSString).range(of: "第二段要改写").upperBound))
+        let box = try #require(doc.selectionRects(in: textView, range: textView.selectedRange())).bounds
+        #expect(!button.frame.intersects(box) && button.frame.minY >= box.maxY)
+        textView.setSelectedRange((doc.text as NSString).range(of: "第二段要改写"))
         // 鼠标在按钮上：编辑器让开，不再设竖线光标；移出按钮就交还给编辑器。
         let inside = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
         let outside = button.convert(NSPoint(x: button.bounds.maxX + 40, y: button.bounds.midY), to: nil)

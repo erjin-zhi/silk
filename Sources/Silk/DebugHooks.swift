@@ -42,8 +42,8 @@ enum DebugHooks {
         case "aiRewrite":
             SiriGlowView.debugHoldTime = info["glowAt"].flatMap(Double.init); ctrl?.presentRewrite(instruction: info["instruction"] ?? "")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SiriGlowView.debugHoldTime = nil }
-        case "popoverPrimary": (ctrl?.rewritePopover?.contentViewController as? AIRewritePopover)?.primary.performClick(nil)
-        case "closePopover": ctrl?.rewritePopover?.performClose(nil); ctrl?.rewritePopover?.close()
+        case "popoverPrimary": (ctrl?.rewritePanel?.contentViewController as? AIRewritePopover)?.primary.performClick(nil)
+        case "closePopover": ctrl?.rewritePanel?.close()
         case "previewSelect":
             guard let t = info["text"], let web = visibleWebView(in: root), let d = try? JSONEncoder().encode(t), let json = String(data: d, encoding: .utf8) else { return }
             web.evaluateJavaScript("(() => { const t = \(json), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) { const i = n.data.indexOf(t); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + t.length); const s = getSelection(); s.removeAllRanges(); setTimeout(() => s.addRange(r), 100); return true; } return false; })()")
@@ -109,7 +109,7 @@ enum DebugHooks {
         case "windowSnapshot":
             guard let path = info["path"] else { return }
             let target: NSWindow? = switch info["which"] {
-            case "sheet": window?.attachedSheet; case "popover": ctrl?.rewritePopover?.contentViewController?.view.window; case "about": AboutWindowController.shared.window
+            case "sheet": window?.attachedSheet; case "popover": ctrl?.rewritePanel; case "about": AboutWindowController.shared.window
             case "front": NSApp.orderedWindows.first { $0.isVisible && !($0.windowController is WorkspaceWindowController) }
             default: NSApp.windows.first { $0 is NSPanel && $0.isVisible }
             }

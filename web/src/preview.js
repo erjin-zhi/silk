@@ -244,13 +244,34 @@ async function exportHTML(source) {
 }
 
 const lineOf = (node) => { const el = node.closest?.('[data-r], .blk'); if (!el) return null; const blk = el.closest('.blk'); return blk._l + (el === blk ? 0 : Number(el.dataset.r)); };
+const visibleRects = (r) => [...r.getClientRects()].filter((x) => x.width > 0 && x.height > 0);
+// 选区最后一个看得见的字。range.getClientRects() 里混着整块元素的边框，最后一项常常不在末尾那行。
+function lastCharRect(range) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = range.endContainer, end = range.endOffset;
+  if (node.nodeType !== Node.TEXT_NODE) {
+    const next = node.childNodes[end]; walker.currentNode = next ?? node;
+    node = next ? walker.previousNode() : (walker.lastChild() ?? walker.previousNode()); end = node?.length ?? 0;
+  }
+  while (node && range.intersectsNode(node)) {
+    const start = node === range.startContainer ? range.startOffset : 0, i = node.data.slice(0, end).trimEnd().length;
+    if (i > start) {
+      const r = document.createRange(), low = /[\uDC00-\uDFFF]/.test(node.data[i - 1]) && i - 2 >= start;
+      r.setStart(node, i - (low ? 2 : 1)); r.setEnd(node, i);
+      const rect = visibleRects(r).at(-1); if (rect) return rect;
+    }
+    walker.currentNode = node; node = walker.previousNode(); end = node?.length ?? 0;
+  }
+  return null;
+}
 function reportSelection() {
   selectionFrame = 0; const sel = window.getSelection(), range = !selecting && sel && !sel.isCollapsed && sel.rangeCount === 1 ? sel.getRangeAt(0) : null;
-  const end = (range && root.contains(range.commonAncestorContainer) ? [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : []).at(-1);
+  const inside = range && root.contains(range.commonAncestorContainer), end = inside ? lastCharRect(range) ?? visibleRects(range).at(-1) : null;
   if (!end || !sel.toString().trim()) { if (selectionShown) post({ type: 'selection' }); selectionShown = false; lastRange = null; return; }
   selectionShown = true;
   const same = lastRange !== null && range.compareBoundaryPoints(Range.START_TO_START, lastRange) === 0 && range.compareBoundaryPoints(Range.END_TO_END, lastRange) === 0;
-  lastRange = range.cloneRange(); post({ type: 'selection', x: end.right, y: end.top, height: end.height, same });
+  const box = range.getBoundingClientRect();
+  lastRange = range.cloneRange(); post({ type: 'selection', x: end.right, y: end.top, height: end.height, left: box.left, top: box.top, right: box.right, bottom: box.bottom, same });
 }
 const scheduleSelection = () => { if (!selectionFrame) selectionFrame = setTimeout(reportSelection, 16); };
 
@@ -270,9 +291,9 @@ document.addEventListener('click', (e) => {
 });
 
 window.silk = {
-  showComparison(before, after, baseURL, titles, single) {
+  showComparison(before, after, baseURL, titles, single, context) {
     if (!root.classList.contains('comparison')) document.head.append(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "img-src silk: silk-file: data: blob:; media-src silk-file:; form-action 'none'" }));
-    base.href = baseURL; renderComparison(root, before, after, titles, single); renderMermaid([root]); if (deps.needKatex || deps.needHljs) ensurePendingLibs();
+    base.href = baseURL; renderComparison(root, before, after, titles, single, context ?? null); renderMermaid([root]); if (deps.needKatex || deps.needHljs) ensurePendingLibs();
   },
   showResultOnly: (s) => setResultOnly(root, s), contextTarget: (s) => (s === text ? contextTarget : null),
   selectionTarget(s) { if (s !== text) return null; const n = window.getSelection()?.anchorNode, el = n?.nodeType === 1 ? n : n?.parentElement; return { line: (el && lineOf(el)) ?? Math.floor(yToLine(window.scrollY)), ...sourceSelection(root, text) }; },

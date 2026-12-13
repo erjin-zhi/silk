@@ -5,8 +5,10 @@ import WebKit
 final class RenderedComparison: NSView {
     struct Content {
         let before: String?, after: String, base: URL, titles: [String]
+        /// 只显示改动和前后各几段，其余折叠；nil 表示整篇都显示。
+        var context: Int? = nil
         static func rewrite(_ document: String, range: NSRange, result: String, base: URL) -> Content {
-            Content(before: document, after: (document as NSString).replacingCharacters(in: range, with: result), base: base, titles: ["改写前", "改写后"])
+            Content(before: document, after: (document as NSString).replacingCharacters(in: range, with: result), base: base, titles: ["改写前", "改写后"], context: 1)
         }
     }
     static var sheetSize: NSSize {
@@ -32,9 +34,9 @@ final class RenderedComparison: NSView {
 
     private func render() {
         guard let content else { return }; let gen = generation
-        webView.callAsyncJavaScript("silk.showComparison(before, after, base, titles, single)", arguments: [
+        webView.callAsyncJavaScript("silk.showComparison(before, after, base, titles, single, context)", arguments: [
             "before": content.before as Any? ?? NSNull(), "after": content.after, "base": PreviewController.baseURL(for: content.base),
-            "titles": content.titles, "single": resultOnly || content.before == nil,
+            "titles": content.titles, "single": resultOnly || content.before == nil, "context": content.context.map { $0 as Any } ?? NSNull(),
         ], in: nil, in: .page) { [weak self] outcome in
             guard let self, gen == self.generation else { return }
             if case .success = outcome { message.stringValue = ""; webView.isHidden = false } else { message.stringValue = "排版预览失败，请切换到源码差异查看" }

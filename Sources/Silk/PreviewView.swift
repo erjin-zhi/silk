@@ -20,7 +20,7 @@ final class PreviewController: NSObject, WKNavigationDelegate {
     private static var spare: (webView: PreviewWebView, proxy: MessageProxy, ready: Bool)?
     let webView: PreviewWebView
     private let proxy: MessageProxy
-    var onScroll: ((Double) -> Void)?, onClick: ((Int) -> Void)?, onSelection: ((_ end: NSRect?, _ same: Bool) -> Void)?, onLink: ((URL, String?) -> Void)?, onReady: (() -> Void)?
+    var onScroll: ((Double) -> Void)?, onClick: ((Int) -> Void)?, onSelection: ((_ selection: SelectionRects?, _ same: Bool) -> Void)?, onLink: ((URL, String?) -> Void)?, onReady: (() -> Void)?
     private(set) var ready = false
     private var pendingDocument: (text: String, base: URL, line: Double, hash: String?)?, lastDocument: (text: String, base: URL)?
     private var mode: ViewMode = .read, generation = 0, updateInFlight = false, pendingUpdate: String?, sentText: NSString?, scrollInFlight = false, pendingScroll: Double?, lastHighlightedLine: Int?
@@ -175,7 +175,12 @@ final class PreviewController: NSObject, WKNavigationDelegate {
         case "link": if let href = msg["href"] as? String, let url = URL(string: href) { onLink?(url, msg["wiki"] as? String) }
         case "selection":
             guard let x = msg["x"] as? Double, let y = msg["y"] as? Double, let h = msg["height"] as? Double else { onSelection?(nil, false); return }
-            let z = webView.pageZoom; onSelection?(NSRect(x: x * z - 1, y: y * z, width: 1, height: h * z), msg["same"] as? Bool ?? false)
+            // 网页的视口从工具栏下沿（obscuredContentInsets）开始，换算成视图坐标要加上这段偏移。
+            let z = webView.pageZoom, inset = webView.obscuredContentInsets, ox = inset.left, oy = inset.top
+            let end = NSRect(x: ox + x * z - 1, y: oy + y * z, width: 1, height: h * z)
+            let box = [msg["left"], msg["top"], msg["right"], msg["bottom"]].compactMap { $0 as? Double }
+            let bounds = box.count == 4 ? NSRect(x: ox + box[0] * z, y: oy + box[1] * z, width: (box[2] - box[0]) * z, height: (box[3] - box[1]) * z) : end
+            onSelection?(SelectionRects(end: end, bounds: bounds), msg["same"] as? Bool ?? false)
         case "copy": if let t = msg["text"] as? String { copyToPasteboard(t) }
         default: break
         }
@@ -190,6 +195,11 @@ final class PreviewWebView: WKWebView {
     override func mouseMoved(with e: NSEvent) { if SelectionAIButton.covers(self, at: e.locationInWindow) { return NSCursor.arrow.set() }; super.mouseMoved(with: e) }
     override func cursorUpdate(with e: NSEvent) { if SelectionAIButton.covers(self, at: e.locationInWindow) { return NSCursor.arrow.set() }; super.cursorUpdate(with: e) }
     func setContextPoint(_ point: NSPoint) { lastContextPoint = point }
+    /// 去掉工具栏遮住的部分后、真正能看到网页内容的区域。
+    var unobscuredBounds: NSRect {
+        let i = obscuredContentInsets
+        return NSRect(x: bounds.minX + i.left, y: bounds.minY + i.top, width: max(0, bounds.width - i.left - i.right), height: max(0, bounds.height - i.top - i.bottom))
+    }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyBackground() }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); applyBackground() }
     func applyBackground() { var c = NSColor.textBackgroundColor; effectiveAppearance.performAsCurrentDrawingAppearance { c = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? c }; underPageBackgroundColor = c }

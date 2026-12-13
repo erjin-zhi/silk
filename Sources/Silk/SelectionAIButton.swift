@@ -42,11 +42,17 @@ final class SelectionAIButton: NSButton {
         lbl.draw(at: NSPoint(x: x, y: bounds.midY - ls.height / 2))
     }
 
-    static func frame(below end: NSRect, in visible: NSRect, flipped: Bool) -> NSRect {
-        let gap: CGFloat = 4, x = min(max(end.maxX + 2, visible.minX + 2), visible.maxX - size.width - 2)
-        var y = flipped ? end.maxY + gap : end.minY - gap - size.height
-        if flipped { if y + size.height > visible.maxY - 2 { y = end.minY - gap - size.height }; y = max(y, visible.minY + 2) }
-        else { if y < visible.minY + 2 { y = end.maxY + gap }; y = min(y, visible.maxY - size.height - 2) }
-        return NSRect(origin: NSPoint(x: x, y: y), size: size)
+    /// 先放在整块选区下方（末尾字的右下），放不下就放到选区上方，选区占满可见区时才贴到末行右侧；始终不压住选中的文字。
+    static func frame(for sel: SelectionRects, in visible: NSRect, flipped: Bool) -> NSRect {
+        let gap: CGFloat = 4, inset: CGFloat = 2, end = sel.end, box = sel.bounds.union(end)
+        let x = min(max(end.maxX + 2, visible.minX + inset), visible.maxX - size.width - inset)
+        let below = flipped ? box.maxY + gap : box.minY - gap - size.height, above = flipped ? box.minY - gap - size.height : box.maxY + gap
+        for y in [below, above] where y >= visible.minY + inset && y + size.height <= visible.maxY - inset { return NSRect(origin: NSPoint(x: x, y: y), size: size) }
+        let y = min(max(end.midY - size.height / 2, visible.minY + inset), visible.maxY - size.height - inset)
+        let side = end.maxX + gap + size.width <= visible.maxX - inset ? end.maxX + gap : visible.maxX - size.width - inset
+        return NSRect(origin: NSPoint(x: side, y: y), size: size)
     }
 }
+
+/// 选区的几何信息：`end` 是最后一个字所在的位置，`bounds` 是整块选区的外框。
+struct SelectionRects: Equatable { var end: NSRect, bounds: NSRect }

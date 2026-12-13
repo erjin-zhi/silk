@@ -112,14 +112,24 @@ body[data-mode="split"] .blk { cursor: text; }
 .comparison-header > div::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--change); }
 .comparison-header .comparison-after { border-left: 1px solid var(--line); }
 .comparison-nav { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 400; color: var(--text-2); }
-.comparison-nav span { margin-right: 4px; }
 .comparison-nav button { font: 15px -apple-system, sans-serif; color: var(--text); background: var(--fill); border: 0; border-radius: 5px; width: 24px; height: 23px; cursor: pointer; }
 .comparison-nav button:hover { background: var(--fill-2); }
 .comparison-cell { padding: 8px 20px; overflow-wrap: anywhere; min-width: 0; } .comparison-cell > .blk { overflow-x: auto; }
 .long-comparison .comparison-row { content-visibility: auto; contain-intrinsic-size: auto 48px; }
-.comparison:not(.result-only) .comparison-change > :not(:empty) { background-color: color-mix(in srgb, var(--change) 8%, transparent); box-shadow: inset 3px 0 var(--change); }
-.comparison:not(.result-only) .comparison-word { background-color: color-mix(in srgb, var(--change) 18%, transparent); border-radius: 3px; }
 .comparison-empty { margin-top: 25vh; color: var(--text-2); text-align: center; }
 .markdown-body.comparison.result-only { padding: 18px 12px; max-width: 780px; font-size: 16px; }
 .result-only .comparison-header, .result-only .comparison-before, .result-only .comparison-after:empty { display: none; }
 .result-only .comparison-row { display: block; }
+/* 改动处：整段淡底色 + 左侧色条；改动的字词用更深的底色，删掉的字加删除线。 */
+.comparison:not(.result-only) .comparison-change > :not(:empty) { background-color: color-mix(in srgb, var(--change) 10%, transparent); box-shadow: inset 4px 0 var(--change); }
+.comparison:not(.result-only) .comparison-change > .comparison-cell:empty { background: repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--line) 60%, transparent) 6px 7px); }
+.comparison-word { border-radius: 3px; }
+.comparison:not(.result-only) .comparison-word { background-color: color-mix(in srgb, var(--change) 28%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--change) 35%, transparent); }
+.comparison:not(.result-only) .comparison-before .comparison-word { text-decoration: line-through; text-decoration-color: var(--before); text-decoration-thickness: 1.5px; }
+.result-only .comparison-change .comparison-after { background-color: color-mix(in srgb, var(--after) 7%, transparent); box-shadow: inset 4px 0 var(--after); }
+.result-only .comparison-word { background-color: color-mix(in srgb, var(--after) 24%, transparent); }
+.comparison-active > .comparison-cell:not(:empty) { outline: 2px solid color-mix(in srgb, var(--change) 45%, transparent); outline-offset: -2px; }
+.comparison-nav .comparison-count { width: auto; padding: 0 8px; font-size: 12px; color: var(--text); }
+.comparison-gap { display: flex; justify-content: center; margin: 6px 0; border-block: 1px dashed var(--line); background: var(--bg); position: relative; }
+.comparison-gap button { font: 12px -apple-system, sans-serif; color: var(--text-2); background: none; border: 0; padding: 6px 12px; cursor: pointer; }
+.comparison-gap button:hover { color: var(--text); text-decoration: underline; }

@@ -226,16 +226,27 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         defer { close(sheet, store) }
         click(sheet.primary)
         try await waitFor { sheet.primary.title == "替换" }
-        #expect(sheet.display.selectedSegment == 0 && !sheet.display.isHidden)
-        #expect(sheet.output.string.contains("原文"))
-        #expect(sheet.output.string.contains("新的内容"))
-        #expect(!sheet.output.string.contains("不展示"))
-        #expect(!sheet.output.string.contains("前文"))
+        // 默认按排版并排对比，小窗变宽；源码差异只在手动切换后显示。
+        #expect(sheet.display.selectedSegment == 0 && !sheet.display.isHidden && !sheet.expandButton.isHidden)
+        let comparison = try #require(sheet.comparison)
+        #expect(!comparison.isHidden && !comparison.resultOnly)
+        #expect(comparison.content?.before == "前文\n原文\n后文" && comparison.content?.after == "前文\n新的内容\n后文")
+        #expect(sheet.preferredContentSize.width > AIRewritePopover.width)
+        let normal = sheet.preferredContentSize
+        click(sheet.expandButton)
+        #expect(sheet.expanded && sheet.preferredContentSize.width >= normal.width && sheet.preferredContentSize.height >= normal.height)
+        click(sheet.expandButton)
+        #expect(!sheet.expanded && sheet.preferredContentSize == normal)
         #expect(sheet.copyButton.isEnabled && sheet.regenerate.isEnabled)
         #expect(doc.text == "前文\n原文\n后文")
         sheet.display.selectedSegment = 1
         _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
-        #expect(sheet.output.string == "新的内容")
+        #expect(comparison.isHidden)
+        #expect(sheet.output.string.contains("原文") && sheet.output.string.contains("新的内容"))
+        #expect(!sheet.output.string.contains("不展示") && !sheet.output.string.contains("前文"))
+        sheet.display.selectedSegment = 2
+        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
+        #expect(!comparison.isHidden && comparison.resultOnly)
         click(sheet.regenerate)
         try await waitFor { sheet.primary.title == "替换" && RewriteStream.count == 2 }
         #expect(sheet.display.selectedSegment == 0)
@@ -324,5 +335,78 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         try await waitFor { RewriteStream.cancellations.withLock { $0.contains("/\(path)/chat/completions") } }
         #expect(!doc.isDirty)
         #expect(doc.text == "前文\n原文\n后文")
+    }
+
+    @Test func quoteShowsReadableTextWithoutMarkdownSymbols() {
+        #expect(AIRewritePopover.plainQuote("1. **详细查体：**\n    - 强化培训，见 [指南](a.md) 和 `code`") == "详细查体： 强化培训，见 指南 和 code")
+        #expect(AIRewritePopover.plainQuote("> ## 标题\n- [x] 完成 ~~旧~~") == "标题 完成 旧")
+    }
+
+    private func presented(_ doc: DocumentViewController, _ sheet: AIRewritePopover, selection: (NSTextView) -> NSRect) throws -> (NSWindow, NSPanel, NSRect) {
+        let window = NSWindow(contentViewController: doc); window.setContentSize(NSSize(width: 900, height: 600))
+        if let v = NSScreen.main?.visibleFrame { window.setFrameOrigin(NSPoint(x: v.minX + 40, y: v.maxY - window.frame.height - 40)) }
+        window.orderFront(nil)
+        let editor = try #require(textView(in: doc.view)), rect = selection(editor)
+        let panel = sheet.present(in: window, anchor: (editor, rect))
+        return (window, panel, window.convertToScreen(editor.convert(rect, to: nil)))
+    }
+
+    @Test func panelHeightFitsContentWithoutBlankSpace() async throws {
+        let (store, doc, sheet) = try prepare(config: provider("rewrite"), selected: true)
+        defer { close(sheet, store) }
+        let (window, panel, _) = try presented(doc, sheet) { NSRect(x: 20, y: $0.visibleRect.minY + 40, width: 200, height: 40) }
+        defer { panel.close(); window.close() }
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" }
+        // 反复刷新、重新定位，高度不能越测越大，也不能和面板实际尺寸对不上。
+        let size = sheet.preferredContentSize
+        sheet.place(); sheet.place()
+        #expect(sheet.preferredContentSize == size)
+        sheet.view.layoutSubtreeIfNeeded()
+        let buttons = try #require(sheet.primary.superview)
+        let bottomGap = sheet.view.isFlipped ? sheet.view.bounds.maxY - buttons.convert(buttons.bounds, to: sheet.view).maxY : buttons.convert(buttons.bounds, to: sheet.view).minY
+        #expect(bottomGap <= 14)
+        let before = panel.frame
+        click(sheet.expandButton)
+        #expect(panel.frame.width > before.width && panel.frame.height >= before.height)
+    }
+
+    @Test func panelKeepsItsSideWhenResultArrivesAndNeverCoversSelection() async throws {
+        let (store, doc, sheet) = try prepare(config: provider("rewrite"), selected: true)
+        defer { close(sheet, store) }
+        // 选区很高、上下都放不下结果：放到侧边，出结果后仍在同一侧。
+        let (window, panel, sel) = try presented(doc, sheet) { NSRect(x: 300, y: $0.visibleRect.minY + 20, width: 200, height: $0.visibleRect.height - 40) }
+        defer { panel.close(); window.close() }
+        let first = panel.frame
+        #expect(!first.intersects(sel))
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" }
+        let grown = panel.frame
+        #expect(grown.width > first.width && !grown.intersects(sel))
+        #expect((first.minX >= sel.maxX) == (grown.minX >= sel.maxX) && (first.maxX <= sel.minX) == (grown.maxX <= sel.minX))
+    }
+
+    @Test func userResizedPanelKeepsItsSizeAndTitlebarAreaStaysClickable() async throws {
+        let (store, doc, sheet) = try prepare(config: provider("rewrite"), selected: true)
+        defer { close(sheet, store) }
+        let (window, panel, _) = try presented(doc, sheet) { NSRect(x: 20, y: $0.visibleRect.minY + 40, width: 200, height: 40) }
+        defer { panel.close(); window.close() }
+        #expect(panel.styleMask.contains(.resizable) && panel.isMovableByWindowBackground)
+        // 顶部那行（在透明标题栏区域里）的控件照样能点到。
+        let frameView = try #require(panel.contentView?.superview)
+        let p = sheet.scope.convert(NSPoint(x: sheet.scope.bounds.midX, y: sheet.scope.bounds.midY), to: frameView)
+        #expect(frameView.hitTest(p).map { $0 === sheet.scope || $0.isDescendant(of: sheet.scope) } == true)
+        click(sheet.primary)
+        try await waitFor { sheet.primary.title == "替换" }
+        // 用户拖大以后，切换显示方式、重新刷新都不会被改回去。
+        sheet.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
+        var big = panel.frame; big.size.height += 120; big.origin.y -= 120; big.size.width += 100
+        panel.setFrame(big, display: true)
+        sheet.display.selectedSegment = 2
+        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
+        sheet.place()
+        #expect(panel.frame == big)
+        panel.close()
+        #expect(sheet.panel == nil || !panel.isVisible)
     }
 }
