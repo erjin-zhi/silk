@@ -53,14 +53,14 @@ fill-color = "#ECF6F3"
 | `name` | 菜单显示名称，同时用来识别同一模板 |
 | `enabled` | 默认 `true`，设为 `false` 时隐藏 |
 | `layout` | `plain` 素白、`card` 卡片、`report` 汇报 |
-| `decoration` | `none` 无、`mist` 丝带、`hills` 远山、`band` 顶部强调色色带（文档以一级标题开头时，标题直接写在色带里） |
+| `decoration` | `none` 无、`mist` 丝带、`hills` 远山、`band` 顶部强调色色带（文档以一级或二级标题开头时，标题直接写在色带里） |
 | `font` | 标题和引用的字体，`sans` 无衬线、`serif` 衬线 |
 | `font-size` | 正文字号 14–24 px，默认 19 |
 | `line-height` | 行高倍数 1.4–2.2，默认 1.78 |
 | `padding` | 图片和整页 PDF 的正文左右内边距 24–80 px，默认 52 |
 | 颜色 | 值用 `#RRGGBB`。正文 `text-color`、次要文字 `secondary-color`、标题 `heading-color`、强调色 `accent-color`、链接 `link-color`、分隔线 `line-color`、底纹 `fill-color`、高亮 `highlight-color`、纸面 `paper-color`、卡片渐变 `frame-start-color` / `frame-middle-color` / `frame-end-color` |
 | `sticker` | 右下方独占一行的 PNG 贴纸，空字符串可移除内置贴纸 |
-| `header-sticker` | 右上角贴纸，正文整体下移；搭配 `band` 时立在色带下沿，有一级标题时和标题并排 |
+| `header-sticker` | 右上角贴纸，正文整体下移；搭配 `band` 时立在色带下沿，有一级或二级标题时和标题并排 |
 
 贴纸可写绝对路径、以 `~/` 开头的路径，或相对于**写这行配置的文件**的路径。每张 PNG 最大 16 MiB，须为普通文件。拷贝到剪贴板时使用绝对路径，分享给他人时请一起提供贴纸并调整路径。
 

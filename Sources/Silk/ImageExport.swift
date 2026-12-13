@@ -77,7 +77,7 @@ enum ImageExport {
     for (const g of [...main.querySelectorAll('.print-group')]) g.replaceWith(...g.childNodes);
     for (const n of main.querySelectorAll('table, .katex-display')) n.style.zoom = '';
     const place = async (data, tag, cls, insert) => { if (!data) return; const b = document.createElement(tag); b.className = cls; const i = new Image(); i.alt = ''; i.src = 'data:image/png;base64,' + data; await i.decode(); b.append(i); insert(b); };
-    const title = art === 'band' ? main.querySelector(':scope > .blk:first-of-type:has(> h1)') : null;
+    const title = art === 'band' ? main.querySelector(':scope > .blk:first-of-type:has(> :is(h1,h2))') : null;
     await Promise.all([place(headerSticker, 'header', 'image-header', b => (title ?? main).prepend(b)), place(sticker, 'footer', 'image-footer', b => main.append(b)), document.fonts.ready, ...(waitMedia ? [...document.images].map(i => i.decode().catch(() => {})) : [])]);
     if (paginated) for (const blk of [...main.querySelectorAll(':scope > .blk')].reverse()) {
       const next = blk.nextElementSibling; if (!next || blk === main.firstElementChild || (!blk.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6)') && !next.matches('.image-footer'))) continue;

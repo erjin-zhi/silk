@@ -18,15 +18,16 @@ body { font-size: var(--font-size); line-height: var(--line-height); overflow-wr
 
 [data-art="band"] .markdown-body { position: relative; overflow: hidden; padding-top: 156px; }
 [data-art="band"] .markdown-body::before { content: ""; position: absolute; inset: 0 0 auto; height: 108px; background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white)); }
-[data-art="band"] .markdown-body::after, [data-art="band"] .markdown-body > .blk:first-of-type:has(> h1)::before { content: ""; position: absolute; top: -122px; right: 6%; width: 184px; height: 184px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 52%, white); }
+[data-art="band"] .markdown-body::after, [data-art="band"] .markdown-body > .blk:first-of-type:has(> :is(h1,h2))::before { content: ""; position: absolute; top: -122px; right: 6%; width: 184px; height: 184px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 52%, white); }
 [data-art="band"] .markdown-body > .blk:first-child { margin-top: 0; }
-[data-art="band"] .markdown-body:has(> .blk:first-of-type > h1) { padding-top: 0; }
-[data-art="band"] .markdown-body:has(> .blk:first-of-type > h1)::before, [data-art="band"] .markdown-body:has(> .blk:first-of-type > h1)::after { display: none; }
-[data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) { position: relative; display: flex; align-items: flex-end; min-height: 172px; margin: 0 calc(-1 * var(--padding)); padding: 40px var(--padding) 34px; background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white)); }
-[data-art="band"] .blk:first-of-type > h1 { position: relative; margin: 0; padding: 0; border: 0; color: #fff; text-wrap: pretty; }
-[data-art="band"] .blk:first-of-type > h1::after { display: none; }
-[data-art="band"] .blk:first-of-type:has(> .image-header) > h1 { padding-right: 168px; }
-[data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) + .blk { margin-top: 40px; }
+[data-art="band"] .markdown-body:has(> .blk:first-of-type > :is(h1,h2)) { padding-top: 0; }
+[data-art="band"] .markdown-body:has(> .blk:first-of-type > :is(h1,h2))::before, [data-art="band"] .markdown-body:has(> .blk:first-of-type > :is(h1,h2))::after { display: none; }
+[data-art="band"] .markdown-body > .blk:first-of-type:has(> :is(h1,h2)) { position: relative; display: flex; align-items: flex-end; min-height: 172px; margin: 0 calc(-1 * var(--padding)); padding: 40px var(--padding) 34px; background: linear-gradient(110deg, var(--accent), color-mix(in srgb, var(--accent) 62%, white)); }
+[data-art="band"] .blk:first-of-type > :is(h1,h2) { position: relative; margin: 0; padding: 0; border: 0; color: #fff; text-wrap: pretty; }
+[data-art="band"] .blk:first-of-type > :is(h1,h2)::after { display: none; }
+[data-art="band"] .blk:first-of-type:has(> .image-header) > :is(h1,h2) { padding-right: 168px; }
+[data-art="band"] .blk:first-of-type > h2 { font-size: 1.88em; line-height: 1.35; }
+[data-art="band"] .markdown-body > .blk:first-of-type:has(> :is(h1,h2)) + .blk { margin-top: 40px; }
 .blk > .image-header { top: auto; bottom: -26px; }
 .markdown-body:has(> .image-header) { position: relative; padding-top: 188px; }
 .image-header { position: absolute; z-index: 1; top: 22px; right: calc(var(--padding) - 10px); width: 148px; height: 148px; }
@@ -65,7 +66,7 @@ th, td { padding: 9px 12px; border-width: 0 0 1px; min-width: 5.5em; } th { colo
   [data-layout="card"] body { padding: 0; background: var(--paper); }
   [data-layout] .markdown-body { padding-inline: 0; padding-bottom: 0; border-radius: 0; box-shadow: none; }
   [data-art="none"] .markdown-body:not(:has(> .image-header)) { padding-top: 0; }
-  [data-art="band"] .markdown-body > .blk:first-of-type:has(> h1) { margin-inline: 0; }
+  [data-art="band"] .markdown-body > .blk:first-of-type:has(> :is(h1,h2)) { margin-inline: 0; }
   table { break-inside: auto; } tr, pre, .code-block, .blk-h, .print-group, .image-footer { break-inside: avoid; }
   .blk.print-group:has(> .blk-h) { margin-top: 1.65em; } .image-footer { break-before: avoid; }
 }
