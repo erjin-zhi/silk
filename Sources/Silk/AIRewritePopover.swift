@@ -38,7 +38,9 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSWindowDele
     let quote = makeLabel(color: .secondaryLabelColor), scope = NSSegmentedControl(labels: ["选中", "全文"], trackingMode: .selectOne, target: nil, action: nil)
     let instruction = NSComboBox(), provider = NSPopUpButton(), host = makeLabel(color: .tertiaryLabelColor)
     let status = makeLabel(color: .secondaryLabelColor, wrapping: true), output = NSTextView()
-    let display = NSSegmentedControl(labels: ["排版对比", "源码差异", "只看结果"], trackingMode: .selectOne, target: nil, action: nil)
+    /// 0 结果（默认，改动处标绿，悬停看原文）、1 排版对比、2 源码差异。
+    let display = NSSegmentedControl(labels: ["结果", "排版对比", "源码差异"], trackingMode: .selectOne, target: nil, action: nil)
+    let nextHint = makeLabel("满意就点「替换」写入文档", color: .secondaryLabelColor)
     private(set) var comparison: RenderedComparison?
     private let scroll = NSScrollView(), resultBox = NSView(), empty = NSStackView(), longText = "文档较长，可能超出模型上下文或被截断，建议选中一部分再处理"
     private var showLengthWarning: Bool { prompt.body.count > 60_000 }
@@ -68,7 +70,13 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSWindowDele
         let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         quote.lineBreakMode = .byTruncatingTail; quote.maximumNumberOfLines = 1; quote.usesSingleLineMode = true; quote.cell?.truncatesLastVisibleLine = true
         quote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); quote.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for c in [scope, provider, display, cancelButton, expandButton, copyButton, regenerate, primary, copyExampleButton] as [NSControl] { c.controlSize = .small; c.font = small }
+        for c in [scope, provider, display, expandButton, copyButton, regenerate, copyExampleButton] as [NSControl] { c.controlSize = .small; c.font = small }
+        // 取消、替换是出结果后的下一步，做成常规大小，替换用强调色。
+        for b in [cancelButton, primary] { b.controlSize = .regular; b.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium) }
+        primary.keyEquivalent = "\r"
+        primary.bezelColor = .controlAccentColor; primary.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true; cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+        nextHint.font = small; nextHint.lineBreakMode = .byTruncatingTail; nextHint.alignment = .right
+        nextHint.setContentCompressionResistancePriority(.init(100), for: .horizontal); nextHint.setContentHuggingPriority(.init(1), for: .horizontal)
         scope.target = self; scope.action = #selector(changeScope); scope.setAccessibilityLabel("范围"); scope.setEnabled(selectionAvailable, forSegment: 0)
         scope.setContentHuggingPriority(.required, for: .horizontal); scope.setContentCompressionResistancePriority(.required, for: .horizontal)
         instruction.placeholderString = "想怎么改？例如：口语化一点"; instruction.setAccessibilityLabel("要求")
@@ -92,7 +100,7 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSWindowDele
 
         let header = makeStack([quote, scope], alignment: .centerY, spacing: 8); header.distribution = .fill
         let root = makeStack([header, instruction, makeStack([provider, host], spacing: 6), status, empty, resultBox,
-                              makeStack([display, NSView(), expandButton, copyButton, regenerate, cancelButton, primary], spacing: 4)],
+                              makeStack([display, nextHint, expandButton, copyButton, regenerate, cancelButton, primary], alignment: .centerY, spacing: 4)],
                              .vertical, alignment: .leading, spacing: 8, insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
         root.setCustomSpacing(10, after: instruction)
         // 小窗实际高度和测出来的不一致时，多出来/少掉的空间都由结果区吸收，底部不留白。
@@ -143,15 +151,16 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSWindowDele
     }
 
     private func refresh() {
-        let running = task != nil, ready = result != nil, needsModel = model == nil && !ready, rendered = ready && display.selectedSegment != 1
+        let running = task != nil, ready = result != nil, needsModel = model == nil && !ready, rendered = ready && display.selectedSegment != 2
         empty.isHidden = !needsModel; resultBox.isHidden = needsModel || (!running && !ready && output.string.isEmpty)
         scroll.isHidden = rendered; comparison?.isHidden = !rendered
         provider.superview?.isHidden = model == nil; provider.isEnabled = !running
         host.stringValue = model.map { "发送到 \($0.host)" } ?? ""; host.toolTip = host.stringValue
         status.isHidden = status.stringValue.isEmpty; scope.isEnabled = !running; instruction.isEnabled = !running
-        primary.title = running ? "停止" : replaceable ? "替换" : "开始"
+        primary.title = running ? "停止" : replaceable ? "替换" : "开始"; primary.bezelColor = running ? nil : .controlAccentColor
         primary.isEnabled = running || (replaceable ? !truncated && !stale : canStart)
         regenerate.isHidden = !ready; regenerate.isEnabled = !running && canStart; copyButton.isHidden = !ready; display.isHidden = !ready; expandButton.isHidden = !ready
+        nextHint.stringValue = replaceable && !truncated && !stale ? "满意就点「替换」写入文档" : ""
         let width = currentWidth; widthConstraint.constant = width; status.preferredMaxLayoutWidth = (userResized ? view.bounds.width : width) - 28
         view.layoutSubtreeIfNeeded(); let chrome = chromeHeight
         let box: CGFloat = resultBox.isHidden ? 0 : wide ? (expanded ? Self.expandedSize : Self.resultSize).height : 220
@@ -327,12 +336,12 @@ final class AIRewritePopover: NSViewController, NSComboBoxDelegate, NSWindowDele
     /// 默认按最终排版并排对比改写前后；「源码差异」才显示带 Markdown 符号的逐行差异。
     private func showResult() {
         guard let result else { return }
-        if display.selectedSegment == 1 {
+        if display.selectedSegment == 2 {
             output.textStorage?.setAttributedString(DiffSheet.render(LineDiff.lines(old: target.original, new: result))); output.scrollToBeginningOfDocument(nil); return
         }
         let view = comparison ?? makeComparison(), base = document.fileURL?.deletingLastPathComponent() ?? FileManager.default.temporaryDirectory
         let content = RenderedComparison.Content.rewrite(target.document, range: target.range, result: result, base: base)
-        view.resultOnly = display.selectedSegment == 2
+        view.resultOnly = display.selectedSegment == 0
         if view.content?.after != content.after || view.content?.before != content.before { view.show(content) }
     }
     private func makeComparison() -> RenderedComparison {

@@ -66,3 +66,15 @@ test('只保留改动和前后各一段，其余未改动的折叠起来', async
   assert.deepEqual(foldRows(rows, null).length, rows.length);
   assert.deepEqual(foldRows(rows.map((r) => ({ ...r, changed: false })), 1).map((x) => x.hidden?.length), [10]);
 });
+
+test('改动按处配对，纯删除和纯新增的一侧是空区间；原文片段截到句子边界', async () => {
+  const { changedPairs, originalSnippet } = await import('../src/comparison.js');
+  const before = '第一句不变。这里要删掉一些字，然后继续。最后一句。', after = '第一句不变。这里，然后继续补充。最后一句。';
+  const pairs = changedPairs(before, after);
+  assert.ok(pairs.some((p) => p.before[1] > p.before[0] && p.after[1] === p.after[0]));
+  assert.ok(pairs.some((p) => p.before[1] === p.before[0] && p.after[1] > p.after[0]));
+  const cut = pairs.find((p) => p.after[1] === p.after[0]);
+  const snip = originalSnippet(before, cut.before);
+  assert.equal(snip.prefix + snip.removed + snip.suffix, '这里要删掉一些字，然后继续。');
+  assert.ok(snip.removed.length > 0 && !snip.prefix.includes('第一句'));
+});

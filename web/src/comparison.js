@@ -42,9 +42,10 @@ export function changedSpan(before, after) {
   return { start, beforeEnd: before.length - suffix, afterEnd: after.length - suffix };
 }
 
-export function changedRanges(before, after) {
-  const ranges = { before: [], after: [] };
-  if (before === after || before.length + after.length > 16000) return ranges;
+/** 逐处改动的配对：before / after 是两边各自的 [start, end]（UTF-16），一侧可以为空区间（纯新增或纯删除）。 */
+export function changedPairs(before, after) {
+  const pairs = [];
+  if (before === after || before.length + after.length > 16000) return pairs;
   const seg = (t) => Array.from(words.segment(t), ({ segment, index }) => ({ segment, index }));
   const a = seg(before), b = seg(after), common = commonPairs(a.map((w) => w.segment), b.map((w) => w.segment));
   common.push({ i: a.length, j: b.length });
@@ -52,13 +53,32 @@ export function changedRanges(before, after) {
   for (const { i, j } of common) {
     const endA = a[i]?.index ?? before.length, endB = b[j]?.index ?? after.length;
     const span = changedSpan(before.slice(left, endA), after.slice(right, endB));
-    if (span) {
-      if (span.beforeEnd > span.start) ranges.before.push([left + span.start, left + span.beforeEnd]);
-      if (span.afterEnd > span.start) ranges.after.push([right + span.start, right + span.afterEnd]);
-    }
+    if (span) pairs.push({ before: [left + span.start, left + span.beforeEnd], after: [right + span.start, right + span.afterEnd] });
     left = endA + (a[i]?.segment.length ?? 0); right = endB + (b[j]?.segment.length ?? 0);
   }
+  return pairs;
+}
+
+export function changedRanges(before, after) {
+  const ranges = { before: [], after: [] };
+  for (const p of changedPairs(before, after)) {
+    if (p.before[1] > p.before[0]) ranges.before.push(p.before);
+    if (p.after[1] > p.after[0]) ranges.after.push(p.after);
+  }
   return ranges;
+}
+
+/** 悬停时显示的原文片段：改动处前后各取到句子边界（最多 40 字）。 */
+export function originalSnippet(text, [s, e], reach = 40) {
+  const stop = /[。！？；!?;\n]/;
+  let a = Math.max(0, s - reach), b = Math.min(text.length, e + reach);
+  const head = text.slice(a, s);
+  for (let k = head.length - 1; k >= 0; k--) if (stop.test(head[k])) { a += k + 1; break; }
+  const tail = text.slice(e, b), m = tail.search(stop);
+  if (m >= 0) b = e + m + 1;
+  const squash = (t) => t.replace(/\s+/g, ' ');
+  return { prefix: (a > 0 && !stop.test(text[a - 1]) ? '…' : '') + squash(text.slice(a, s)).trimStart(), removed: squash(text.slice(s, e)),
+    suffix: squash(text.slice(e, b)).trimEnd() + (b < text.length && !stop.test(text[b - 1]) ? '…' : '') };
 }
 
 // 只留改动和前后各 context 段，其余连续未改动的段落折成一段 { hidden: [...] }。context 为 null 时全部保留。

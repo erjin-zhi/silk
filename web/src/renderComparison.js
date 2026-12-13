@@ -1,5 +1,5 @@
 import { renderBlocks, resetBlocks } from './markdown.js';
-import { compareBlocks, changedRanges, foldRows } from './comparison.js';
+import { compareBlocks, changedPairs, foldRows, originalSnippet } from './comparison.js';
 
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
 const goTo = (row) => window.scrollTo(0, row ? Math.max(0, window.scrollY + row.getBoundingClientRect().top - 72) : 0);
@@ -14,28 +14,84 @@ function cell(block, side) {
   return node;
 }
 
+// spans: [{ s, e, p }]，按 s 排序。非空区间包成高亮，空区间（这一侧被删掉的位置）插一个小标记。p 是改动序号，悬停时用来找原文。
 function mark(node, spans) {
-  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), ranges = [];
-  let offset = 0, idx = 0;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), ops = [];
+  // 删除标记只挂在有字的文本上：落在块与块之间的空白里，会凭空多出一行。
+  let offset = 0, idx = 0, solid = null;
+  const cutAfter = (p) => { if (!solid) return; const r = document.createRange(); r.setStart(solid, solid.data.trimEnd().length); r.collapse(true); ops.push({ r, p, empty: true }); };
   for (let text; (text = walker.nextNode()) && idx < spans.length; ) {
-    const next = offset + text.length;
-    while (idx < spans.length && spans[idx][0] < next) {
-      const [s, e] = spans[idx], from = Math.max(0, s - offset), to = Math.min(text.length, e - offset);
-      if (text.data.slice(from, to).trim()) { const r = document.createRange(); r.setStart(text, from); r.setEnd(text, to); ranges.push(r); }
+    const next = offset + text.length, blank = !text.data.trim();
+    while (idx < spans.length && spans[idx].s < next) {
+      const { s, e, p } = spans[idx], from = Math.max(0, s - offset), to = Math.min(text.length, e - offset);
+      if (s === e) {
+        // 落在空白里，或落在一段文字开头（其实是上一段末尾被删）：挂到前一段有字的末尾；前面没有字就挂在这里。
+        const atHere = !blank && (!solid || text.data.slice(0, from).trim());
+        if (atHere) { const r = document.createRange(); r.setStart(text, from); r.collapse(true); ops.push({ r, p, empty: true }); }
+        else if (solid) cutAfter(p);
+      } else if (text.data.slice(from, to).trim()) { const r = document.createRange(); r.setStart(text, from); r.setEnd(text, to); ops.push({ r, p, empty: false }); }
       if (e > next) break; idx++;
     }
+    if (!blank) solid = text;
     offset = next;
   }
-  for (const r of ranges.reverse()) r.surroundContents(el('span', 'comparison-word'));
+  for (; idx < spans.length; idx++) if (spans[idx].s === spans[idx].e) cutAfter(spans[idx].p);
+  ops.sort((x, y) => x.r.compareBoundaryPoints(Range.START_TO_START, y.r));
+  for (const { r, p, empty } of ops.reverse()) {
+    const span = el('span', empty ? 'comparison-word comparison-cut' : 'comparison-word'); span.dataset.p = p;
+    if (empty) r.insertNode(span); else r.surroundContents(span);
+  }
 }
 
 function buildRow({ before: b, after: a, changed }) {
   const row = el('div', changed ? 'comparison-row comparison-change' : 'comparison-row');
   const left = cell(b, 'comparison-before'), right = cell(a, 'comparison-after');
   if (changed && b && a && !left.querySelector('.katex, .mermaid-block') && !right.querySelector('.katex, .mermaid-block')) {
-    const r = changedRanges(left.textContent, right.textContent); mark(left, r.before); mark(right, r.after);
+    const text = left.textContent, pairs = changedPairs(text, right.textContent);
+    row._original = text; row._pairs = pairs;
+    mark(left, pairs.flatMap((x, p) => (x.before[1] > x.before[0] ? [{ s: x.before[0], e: x.before[1], p }] : [])));
+    mark(right, pairs.flatMap((x, p) => (x.before[1] > x.before[0] || x.after[1] > x.after[0] ? [{ s: x.after[0], e: x.after[1], p }] : [])));
   }
-  row.append(left, right); return row;
+  row.append(left, right);
+  // 只看结果时，整段删掉的地方留一个可以悬停看原文的标记。
+  if (changed && b && !a) row.append(el('div', 'comparison-removed', '这里删去了一段（悬停看原文）'));
+  return row;
+}
+
+// 只看结果时，悬停改动处显示原文：改了的字词显示所在句子的原话，段落其余位置显示整段原文。
+function installPeek(root) {
+  if (root._peek) return;
+  const card = el('div', 'comparison-peek'); card.hidden = true; document.body.append(card); root._peek = card;
+  let current = null;
+  const hide = () => { current = null; card.hidden = true; };
+  const show = (target, fill) => {
+    if (current === target) return; current = target; card.replaceChildren(); fill(card); card.hidden = false;
+    const r = target.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, gap = 6;
+    const x = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const y = r.bottom + gap + h <= window.innerHeight - 4 || r.top - gap - h < 4 ? r.bottom + gap : r.top - gap - h;
+    card.style.left = x + 'px'; card.style.top = Math.max(4, y) + 'px';
+  };
+  root.addEventListener('mouseover', (e) => {
+    if (!root.classList.contains('result-only')) return hide();
+    const row = e.target.closest('.comparison-change'); if (!row) return hide();
+    const word = e.target.closest('.comparison-after .comparison-word');
+    if (word && row._pairs) {
+      const pair = row._pairs[Number(word.dataset.p)]; if (!pair) return hide();
+      return show(word, (c) => {
+        const { prefix, removed, suffix } = originalSnippet(row._original, pair.before);
+        c.append(el('div', 'peek-title', removed ? '原文' : '原文（这里是新加的）'));
+        const body = el('div', 'peek-body'); body.append(prefix, removed ? el('del', '', removed) : el('span', 'peek-caret'), suffix); c.append(body);
+      });
+    }
+    const target = e.target.closest('.comparison-after, .comparison-removed'); if (!target) return hide();
+    const original = row.querySelector('.comparison-before > .blk');
+    show(target, (c) => {
+      c.append(el('div', 'peek-title', original ? '这一段的原文' : '原文没有这一段（新增）'));
+      if (original) { const body = el('div', 'peek-body peek-block'); body.append(original.cloneNode(true)); c.append(body); }
+    });
+  });
+  root.addEventListener('mouseleave', hide);
+  window.addEventListener('scroll', hide, { passive: true });
 }
 
 // 折起来的未改动段落：点一下就地展开。
@@ -77,15 +133,17 @@ export function renderComparison(root, before, after, titles, single, context = 
     }
     root._showChange = show;
   }
+  installPeek(root); root._peek.hidden = true;
   root.className = 'markdown-body comparison';
   root.classList.toggle('long-comparison', rows.length > 400);
   root.classList.toggle('result-only', single);
+  root.classList.toggle('single-doc', before == null || (single && !rows.some((r) => r.before)));
   root.replaceChildren(head, frag);
   if (changes.length) { root._showChange(0); requestAnimationFrame(() => root._showChange?.(0)); } else goTo(null);
 }
 
 export function setResultOnly(root, single) {
   const anchor = document.elementFromPoint(window.innerWidth * 0.6, 70)?.closest('.comparison-row');
-  root.classList.toggle('result-only', single);
+  root.classList.toggle('result-only', single); if (root._peek) root._peek.hidden = true;
   if (anchor?.offsetHeight) goTo(anchor);
 }

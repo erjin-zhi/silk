@@ -158,7 +158,9 @@ enum DebugHooks {
         if let web = visibleWebView(in: window.contentView), let img = try? await web.takeSnapshot(configuration: nil) { overlays.append((img, web.convert(web.bounds, to: fv))) }
         for ch in window.childWindows ?? [] where ch.isVisible {
             guard let v = ch.contentView?.superview ?? ch.contentView, let cr = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
-            v.cacheDisplay(in: v.bounds, to: cr); let ci = NSImage(size: v.bounds.size); ci.addRepresentation(cr); overlays.append((ci, ch.frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)))
+            v.cacheDisplay(in: v.bounds, to: cr); let ci = NSImage(size: v.bounds.size); ci.addRepresentation(cr); let origin = ch.frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY); overlays.append((ci, origin))
+            // cacheDisplay 画不出网页，子窗口里的 WKWebView 单独截图叠上去。
+            if let web = visibleWebView(in: v), let wi = try? await web.takeSnapshot(configuration: nil) { overlays.append((wi, web.convert(web.bounds, to: v).offsetBy(dx: origin.minX, dy: origin.minY))) }
         }
         let img = NSImage(size: fv.bounds.size); img.lockFocusFlipped(false); rep.draw(in: fv.bounds); for (s, r) in overlays { s.draw(in: r) }; img.unlockFocus()
         if let tiff = img.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: path)) }

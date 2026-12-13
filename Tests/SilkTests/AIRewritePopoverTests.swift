@@ -229,7 +229,8 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         // 默认按排版并排对比，小窗变宽；源码差异只在手动切换后显示。
         #expect(sheet.display.selectedSegment == 0 && !sheet.display.isHidden && !sheet.expandButton.isHidden)
         let comparison = try #require(sheet.comparison)
-        #expect(!comparison.isHidden && !comparison.resultOnly)
+        #expect(!comparison.isHidden && comparison.resultOnly)
+        #expect(sheet.primary.title == "替换" && !sheet.nextHint.stringValue.isEmpty && sheet.primary.controlSize == .regular)
         #expect(comparison.content?.before == "前文\n原文\n后文" && comparison.content?.after == "前文\n新的内容\n后文")
         #expect(sheet.preferredContentSize.width > AIRewritePopover.width)
         let normal = sheet.preferredContentSize
@@ -241,10 +242,13 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         #expect(doc.text == "前文\n原文\n后文")
         sheet.display.selectedSegment = 1
         _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
+        #expect(!comparison.isHidden && !comparison.resultOnly)
+        sheet.display.selectedSegment = 2
+        _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
         #expect(comparison.isHidden)
         #expect(sheet.output.string.contains("原文") && sheet.output.string.contains("新的内容"))
         #expect(!sheet.output.string.contains("不展示") && !sheet.output.string.contains("前文"))
-        sheet.display.selectedSegment = 2
+        sheet.display.selectedSegment = 0
         _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
         #expect(!comparison.isHidden && comparison.resultOnly)
         click(sheet.regenerate)
@@ -402,7 +406,7 @@ private final class RewriteStream: URLProtocol, @unchecked Sendable {
         sheet.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
         var big = panel.frame; big.size.height += 120; big.origin.y -= 120; big.size.width += 100
         panel.setFrame(big, display: true)
-        sheet.display.selectedSegment = 2
+        sheet.display.selectedSegment = 1
         _ = sheet.display.sendAction(sheet.display.action, to: sheet.display.target)
         sheet.place()
         #expect(panel.frame == big)

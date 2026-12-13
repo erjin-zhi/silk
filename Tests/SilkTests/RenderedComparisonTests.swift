@@ -70,6 +70,30 @@ import WebKit
             """)
     }
 
+    @Test func resultViewShowsOriginalWhenHoveringChanges() async throws {
+        _ = NSApplication.shared
+        let view = RenderedComparison(frame: NSRect(x: 0, y: 0, width: 660, height: 360))
+        let text = "开头。\n\n第一句不变。这里要删掉一些字，然后继续。\n\n这一段会整段删掉。\n\n结尾。"
+        let range = (text as NSString).range(of: "第一句不变。这里要删掉一些字，然后继续。\n\n这一段会整段删掉。")
+        view.resultOnly = true
+        view.show(.rewrite(text, range: range, result: "第一句不变。这里，然后继续补充。", base: .temporaryDirectory))
+        try await ready(view)
+        try await check(view, """
+            const main = document.querySelector('main'), peek = document.querySelector('.comparison-peek');
+            const hover = (n) => n.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            const head = getComputedStyle(document.querySelector('.comparison-header')).display !== 'none'
+                && document.querySelector('.comparison-count') !== null;
+            const cut = document.querySelector('.comparison-after .comparison-cut'); hover(cut);
+            const word = !peek.hidden && peek.querySelector('del').textContent.includes('要删掉一些字') && peek.textContent.includes('然后继续');
+            const removed = document.querySelector('.comparison-removed'); hover(removed);
+            const block = !peek.hidden && peek.textContent.includes('这一段会整段删掉') && getComputedStyle(removed).display !== 'none';
+            main.dispatchEvent(new MouseEvent('mouseleave'));
+            // 删除标记都挂在有字的段落里，不会自己占一行。
+            const cuts = [...document.querySelectorAll('.comparison-after .comparison-cut')].every((c) => c.parentElement.textContent.trim().length > 0);
+            return main.classList.contains('result-only') && head && word && block && peek.hidden && cuts;
+            """)
+    }
+
     @Test func diskVersionsRenderAsTablesAndCanSwitchToSource() async throws {
         _ = NSApplication.shared
         let before = "| 任务 | 状态 |\n|---|---|\n| 交付 | 准备中 |"
