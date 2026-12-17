@@ -76,7 +76,7 @@ import Testing
         first.window?.close()
         app.open(file)
         let window = try #require(app.windows.first)
-        defer { window.window?.close() }
+        defer { app.windows.forEach { $0.window?.close() } }
         #expect(window.docView.mode == .read)
         #expect(try versions(window) == ["原文🌱"])
         let sheet = try preview(window)
@@ -95,8 +95,11 @@ import Testing
         #expect(env.dir.read("docs/a.md") == "原文🌱")
         #expect(try versions(window) == ["第二稿"])
         window.openFile(other)
-        #expect(try versions(window).isEmpty)
-        window.openFile(file)
+        let second = try #require(app.windows.last)
+        #expect(second.docView.fileURL == other)
+        #expect(try versions(second).isEmpty)
+        second.openFile(file)
+        #expect(app.windows.count == 2)
         #expect(try versions(window) == ["第二稿"])
     }
 

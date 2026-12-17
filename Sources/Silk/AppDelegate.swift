@@ -45,32 +45,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func restoreLastSession() {
         let entries = (defaults.array(forKey: Self.stateKey) as? [[String: String]]) ?? defaults.string(forKey: Self.lastOpenedKey).map { [["path": $0]] } ?? []
         let fm = FileManager.default
+        var missingFolders: Set<URL> = []
         for e in entries {
             if let p = e["draft"], fm.fileExists(atPath: p) {
-                let u = URL(fileURLWithPath: p); if drafts.contains(u) { makeDraftWindow(u) }
+                let u = URL(fileURLWithPath: p)
+                if drafts.contains(u), windowDisplaying(u) == nil { makeDraftWindow(u) }
             } else if let root = e["root"] {
                 var isDir: ObjCBool = false; guard fm.fileExists(atPath: root, isDirectory: &isDir), isDir.boolValue else { continue }
                 let file = e["file"].flatMap { fm.fileExists(atPath: $0, isDirectory: &isDir) && !isDir.boolValue ? URL(fileURLWithPath: $0) : nil }
                 let singleFile = e["singleFile"] == "1"
-                if singleFile && file == nil { continue }
-                makeWindow(root: URL(fileURLWithPath: root), restoring: file, singleFile: singleFile)
+                let showFolder = e["showFolder"].map { $0 == "1" } ?? !singleFile
+                let directory = URL(fileURLWithPath: root, isDirectory: true)
+                if let file {
+                    guard windowDisplaying(file) == nil else { continue }
+                } else {
+                    guard showFolder else { continue }
+                    if e["file"] != nil { missingFolders.insert(directory); continue }
+                    if workspace(at: directory) != nil { continue }
+                }
+                makeWindow(root: directory, restoring: file, singleFile: singleFile, showFolder: showFolder)
             } else if let p = e["path"], fm.fileExists(atPath: p) {
                 let u = URL(fileURLWithPath: p)
-                makeWindow(root: u.hasDirectoryPath ? u : u.deletingLastPathComponent(), restoring: u.hasDirectoryPath ? nil : u, singleFile: !u.hasDirectoryPath)
+                makeWindow(root: u.hasDirectoryPath ? u : u.deletingLastPathComponent(), restoring: u.hasDirectoryPath ? nil : u,
+                           singleFile: !u.hasDirectoryPath, showFolder: u.hasDirectoryPath)
             }
         }
+        // 同一文件夹有其他标签页存活时，丢失的文件不应额外恢复成一个空窗口。
+        for root in missingFolders where workspace(at: root) == nil { makeWindow(root: root, showFolder: true) }
         let open = Set(windows.compactMap { $0.isDraft ? $0.docView.fileURL?.standardizedFileURL.path : nil })
         for d in drafts.all() where !open.contains(d.standardizedFileURL.path) { if DraftStore.isEmpty(d) { drafts.delete(d) } else { makeDraftWindow(d) } }
         if windows.isEmpty { newDraft(nil) }
-        saveState()
+        documentsChanged()
     }
 
     func saveState() {
         guard !terminating else { return }
         defaults.set(windows.compactMap { w -> [String: String]? in
             if w.isDraft { return w.docView.fileURL.map { ["draft": $0.path] } }
-            if w.isSingleFile && w.docView.fileURL == nil { return nil }
-            var e = ["root": w.workspace.root.path]
+            if !w.workspace.showsFolder && w.docView.fileURL == nil { return nil }
+            var e = ["root": w.workspace.root.path, "showFolder": w.workspace.showsFolder ? "1" : "0"]
             if let f = w.docView.fileURL {
                 e["file"] = f.path
                 if w.isSingleFile { e["singleFile"] = "1" }
@@ -86,8 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func makeDraftWindow(_ file: URL, saveDirectory: URL? = nil) {
-        let c = WorkspaceWindowController(root: file.deletingLastPathComponent(), initialFile: file, draft: true, drafts: drafts, recentItems: recentItems)
-        c.saveDirectory = saveDirectory; c.onDraftSaved = { [weak self] in self?.open($0, presentation: .navigation) }; add(c)
+        let c = WorkspaceWindowController(workspace: Workspace(root: file.deletingLastPathComponent()), initialFile: file,
+                                          draft: true, drafts: drafts, recentItems: recentItems)
+        c.saveDirectory = saveDirectory; add(c)
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) { openedAtLaunch = true; openSelection(urls) }
@@ -123,39 +137,144 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for url in urls { open(url, presentation: urls.count == 1 ? .singleFile : .batch) }
     }
 
-    func open(_ url: URL, fragment: String? = nil, preferredRoot: URL? = nil, presentation: OpenPresentation = .singleFile) {
+    func windowDisplaying(_ url: URL) -> WorkspaceWindowController? {
+        if let exact = windows.first(where: { $0.docView.fileURL?.path == url.path }) { return exact }
+        guard let path = MarkdownFiles.canonicalPath(of: url) else { return nil }
+        return windows.first { window in
+            guard let file = window.docView.fileURL else { return false }
+            return MarkdownFiles.canonicalPath(of: file) == path
+        }
+    }
+
+    private func workspace(at root: URL) -> Workspace? {
+        windows.first { !$0.isDraft && $0.workspace.root.path == root.path }?.workspace
+    }
+
+    private func frontWindow(in candidates: [WorkspaceWindowController]) -> WorkspaceWindowController? {
+        guard !candidates.isEmpty else { return nil }
+        let app = NSApplication.shared
+        let key = app.keyWindow?.sheetParent ?? app.keyWindow
+        return candidates.first { $0.window === key || $0.window === app.mainWindow }
+            ?? candidates.last { $0.window?.tabGroup?.selectedWindow === $0.window }
+            ?? candidates.last
+    }
+
+    private func openFolder(_ url: URL) {
+        // 先开文件再开上级文件夹时，保留已经打开的编辑器，让它们使用新目录的文件树。
+        let related = windows.filter { window in
+            guard !window.isDraft else { return false }
+            if window.workspace.root.path == url.path { return true }
+            guard !window.workspace.showsFolder, let file = window.docView.fileURL else { return false }
+            return Workspace.contains(file, in: url)
+        }
+        let target: WorkspaceWindowController
+        if let existing = frontWindow(in: related) {
+            let folder = workspace(at: url) ?? Workspace(root: url)
+            folder.showsFolder = true
+            for window in related { window.useWorkspace(folder) }
+            target = existing
+        } else {
+            target = makeWindow(root: url, showFolder: true)
+        }
+        target.showFileList()
+        recentItems.note(url, isDirectory: true)
+        documentsChanged()
+    }
+
+    private func rootForFile(_ url: URL, preferred: URL?) -> URL {
+        if let preferred, Workspace.contains(url, in: preferred) { return preferred }
+        let folders = windows.map(\.workspace).filter { $0.showsFolder && $0.contains(url) }
+        return folders.max { $0.root.path.count < $1.root.path.count }?.root ?? url.deletingLastPathComponent()
+    }
+
+    func open(_ url: URL, fragment: String? = nil, preferredRoot: URL? = nil, presentation: OpenPresentation = .singleFile,
+              from source: WorkspaceWindowController? = nil, then: ((WorkspaceWindowController) -> Void)? = nil) {
         var url = url.standardizedFileURL, isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return NSSound.beep() }
-        let folder = isDir.boolValue; if url.hasDirectoryPath != folder { url = URL(fileURLWithPath: url.path, isDirectory: folder) }
-        let ws = windows.filter { !$0.isDraft }, (root, existing): (URL, WorkspaceWindowController?) = if folder {
-            (url, ws.first { $0.workspace.root.path == url.path })
-        } else if let displaying = ws.first(where: { $0.docView.fileURL?.path == url.path }) {
-            (displaying.workspace.root, displaying)
-        } else if let preferredRoot, Workspace.contains(url, in: preferredRoot) {
-            (preferredRoot, ws.first { $0.workspace.root.path == preferredRoot.path })
-        } else { (url.deletingLastPathComponent(), ws.first { $0.workspace.contains(url) }) }
-        let singleFile = !folder && presentation == .singleFile && existing?.docView.fileURL?.path != url.path
-        let target = existing.map { $0.showWindow(nil); return $0 } ?? makeWindow(root: root, singleFile: singleFile)
-        if folder {
-            existing?.showFolder()
-            recentItems.note(url, isDirectory: true)
+        if url.hasDirectoryPath != isDir.boolValue { url = URL(fileURLWithPath: url.path, isDirectory: isDir.boolValue) }
+        if isDir.boolValue {
+            openFolder(url)
         } else {
-            target.openFile(url, fragment: fragment, singleFile: singleFile) { [weak target] in
-                if presentation == .batch { target?.showFolder() }
+            let existing = windowDisplaying(url)
+            let root = existing?.workspace.root ?? rootForFile(url, preferred: preferredRoot)
+            let siblings = windows.filter { !$0.isDraft && $0.workspace.root.path == root.path }
+            let origin = source ?? frontWindow(in: siblings)
+            if let origin, origin !== existing, origin.isBusy {
+                NSSound.beep(); origin.activate(); return
             }
+
+            // 有文档的标签只复用同一份文件，空文件夹窗口可以接收首份文档。
+            let reusable = existing ?? siblings.first { $0.docView.fileURL == nil }
+            let singleFile = presentation == .singleFile || (source?.isSingleFile == true && source?.isSidebarCollapsed == true)
+            let target = reusable ?? makeWindow(root: root, singleFile: singleFile)
+            target.activate(expandSidebar: source?.isSidebarCollapsed == false)
+            target.displayFile(existing?.docView.fileURL ?? url, fragment: fragment, singleFile: singleFile) { opened in
+                if presentation == .batch { opened.showFileList() }
+                if !opened.isDraft { self.recentItems.note(url, isDirectory: false, workspaceRoot: opened.workspace.root) }
+                then?(opened)
+            }
+            guard target.docView.fileURL != nil else {
+                if reusable == nil && windows.count > 1 { target.window?.close(); origin?.activate() }
+                saveState()
+                return
+            }
+            if target.isDraft { return }
         }
-        for w in windows where w.isDraft && w !== target && w.draftIsEmpty { w.window?.close() }
+        for w in windows where w.isDraft && w.draftIsEmpty { w.window?.close() }
         saveState()
     }
 
     @discardableResult
-    private func makeWindow(root: URL, restoring file: URL? = nil, singleFile: Bool = false) -> WorkspaceWindowController {
-        let c = WorkspaceWindowController(root: root, initialFile: file, drafts: drafts, recentItems: recentItems, singleFile: singleFile); add(c); return c
+    private func makeWindow(root: URL, restoring file: URL? = nil, singleFile: Bool = false, showFolder: Bool = false) -> WorkspaceWindowController {
+        let workspace = workspace(at: root) ?? Workspace(root: root)
+        if showFolder { workspace.showsFolder = true }
+        let c = WorkspaceWindowController(workspace: workspace, initialFile: file, drafts: drafts, recentItems: recentItems, singleFile: singleFile)
+        add(c)
+        return c
     }
+
     private func add(_ c: WorkspaceWindowController) {
-        c.onClose = { [weak self, weak c] in self?.windows.removeAll { $0 === c }; self?.saveState() }
-        c.onStateChange = { [weak self] in self?.saveState() }; c.onNewDraft = { [weak self] in self?.newDraft($0) }
-        windows.append(c); c.showWindow(nil); if c.isDraft { c.docView.focusEditor() }
+        c.appDelegate = self
+        windows.append(c)
+        refreshSidebars()
+        c.showWindow(nil)
+        if c.isDraft { c.docView.focusEditor() }
+    }
+
+    func windowClosed(_ controller: WorkspaceWindowController) {
+        windows.removeAll { $0 === controller }
+        documentsChanged()
+    }
+
+    func documentsChanged() {
+        guard !terminating else { return }
+        refreshSidebars()
+        saveState()
+    }
+
+    private func refreshSidebars() {
+        var draftNumber = 0
+        let documents = windows.compactMap { window -> SidebarViewController.OpenDocument? in
+            guard let url = window.docView.fileURL else { return nil }
+            if window.isDraft { draftNumber += 1 }
+            let draftTitle = draftNumber > 1 ? "未命名草稿 \(draftNumber)" : "未命名草稿"
+            return .init(id: ObjectIdentifier(window), title: window.isDraft ? draftTitle : url.lastPathComponent,
+                         url: window.isDraft ? nil : url, isDraft: window.isDraft)
+        }
+        for window in windows { window.setOpenDocuments(documents) }
+    }
+
+    func activateDocument(_ id: ObjectIdentifier) {
+        windows.first { ObjectIdentifier($0) == id }?.activate(expandSidebar: true)
+    }
+
+    func closeDocument(_ id: ObjectIdentifier) {
+        guard let target = windows.first(where: { ObjectIdentifier($0) == id }), let window = target.window else { return }
+        if window.attachedSheet != nil || target.isBusy {
+            target.activate(); return
+        }
+        if target.isDraft || target.docView.isDirty { target.activate(expandSidebar: true) }
+        window.performClose(nil)
     }
 
     @objc func makeDefaultMarkdownApp(_ sender: Any?) {

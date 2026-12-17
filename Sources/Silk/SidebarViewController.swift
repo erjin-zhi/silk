@@ -2,6 +2,25 @@ import AppKit
 
 @MainActor
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    struct OpenDocument: Equatable {
+        let id: ObjectIdentifier
+        let title: String
+        let url: URL?
+        let isDraft: Bool
+    }
+
+    private let documentTable = NSTableView(), documentScroll = NSScrollView()
+    private let documentHeading = makeLabel("已打开", size: 12, weight: .semibold, color: .secondaryLabelColor)
+    private let folderHeading = makeLabel("文件夹", size: 12, weight: .semibold, color: .secondaryLabelColor)
+    private lazy var documentHeadingHeight = documentHeading.heightAnchor.constraint(equalToConstant: 0)
+    private lazy var folderHeadingHeight = folderHeading.heightAnchor.constraint(equalToConstant: 0)
+    private lazy var documentHeight = documentScroll.heightAnchor.constraint(equalToConstant: 0)
+    private lazy var documentLimit = documentScroll.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.4)
+    private lazy var hideFolder = scroll.heightAnchor.constraint(equalToConstant: 0)
+    private var documents: [OpenDocument] = [], currentDocument: ObjectIdentifier?, duplicateTitles: Set<String> = []
+    private var updatingDocuments = false, folderEmpty = false
+    var onActivateDocument: ((ObjectIdentifier) -> Void)?, onCloseDocument: ((ObjectIdentifier) -> Void)?
+
     private let outline = NSOutlineView(), scroll = NSScrollView(), emptyLabel = makeLabel(size: 12, color: .secondaryLabelColor), newButton = NSButton()
     private let recentButton = NSPopUpButton(title: "最近打开", pullDownMenu: NSMenu())
     private let recentArrow = RecentMenuArrow()
@@ -23,7 +42,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.rowSizeStyle = .default; outline.floatsGroupRows = false; outline.autoresizesOutlineColumn = true; outline.indentationPerLevel = 13
         outline.dataSource = self; outline.delegate = self; outline.target = self; outline.action = #selector(clicked); outline.setAccessibilityLabel("文件")
         scroll.documentView = outline; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
-        scroll.automaticallyAdjustsContentInsets = true; scroll.contentInsets.bottom = 56; view.addSubview(scroll); scroll.pin(to: view)
+        scroll.automaticallyAdjustsContentInsets = false
 
         recentButton.bezelStyle = .glass; recentButton.controlSize = .large; recentButton.preferredEdge = .maxY
         recentButton.toolTip = "最近打开的文件夹和文件"; recentButton.isEnabled = recentItems != nil
@@ -46,7 +65,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         newButton.toolTip = "新建草稿（⌘N）"; newButton.target = self; newButton.action = #selector(newTapped)
         newButton.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(newButton)
 
-        emptyLabel.alignment = .center; emptyLabel.isHidden = true; view.addSubview(emptyLabel); emptyLabel.center(in: view)
+        configureSections()
+        emptyLabel.alignment = .center; emptyLabel.isHidden = true; view.addSubview(emptyLabel); emptyLabel.center(in: scroll)
         NSLayoutConstraint.activate([
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
             width, recentArrow.widthAnchor.constraint(equalToConstant: 14), recentArrow.heightAnchor.constraint(equalToConstant: 14),
@@ -57,6 +77,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         ])
         clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshVisibleDates() } }
     }
+
+    isolated deinit { clock?.invalidate() }
 
     override func viewWillLayout() {
         super.viewWillLayout()
@@ -97,18 +119,20 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func setTree(_ tree: FileNode, scanned: Bool) {
+        guard root !== tree else { return }
         let first = root == nil || root?.url != tree.url
         root = tree; reloading = true; outline.reloadData()
         if first, tree.children.filter(\.isDirectory).count <= 6 { for n in tree.children where n.isDirectory { expanded.insert(n.url) } }
         func restore(_ nodes: [FileNode]) { for n in nodes where n.isDirectory && expanded.contains(n.url) { outline.expandItem(n); restore(n.children) } }
         restore(tree.children); reloading = false
         if let selected { select(selected) }
-        emptyLabel.stringValue = "这个文件夹里没有 Markdown 文件"; emptyLabel.isHidden = !(scanned && tree.children.isEmpty)
+        folderEmpty = scanned && tree.children.isEmpty
+        emptyLabel.stringValue = "这个文件夹里没有 Markdown 文件"; emptyLabel.isHidden = scroll.isHidden || !folderEmpty
     }
 
-    func select(_ url: URL) {
+    func select(_ url: URL?) {
         selected = url
-        guard let root, let path = findPath(to: url, in: root.children) else { outline.deselectAll(nil); return }
+        guard let url, let root, let path = findPath(to: url, in: root.children) else { outline.deselectAll(nil); return }
         reloading = true
         for n in path.dropLast() { expanded.insert(n.url); outline.expandItem(n) }
         let row = outline.row(forItem: path.last)
@@ -165,6 +189,133 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineViewSelectionDidChange(_ n: Notification) { guard !reloading, let node = outline.item(atRow: outline.selectedRow) as? FileNode, !node.isDirectory else { return }; selected = node.url; onSelect?(node.url) }
     func outlineViewItemDidExpand(_ n: Notification) { if let node = n.userInfo?["NSObject"] as? FileNode { expanded.insert(node.url) } }
     func outlineViewItemDidCollapse(_ n: Notification) { if !reloading, let node = n.userInfo?["NSObject"] as? FileNode { expanded.remove(node.url) } }
+}
+
+extension SidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
+    private func configureSections() {
+        let column = NSTableColumn(identifier: .init("openDocument")); column.isEditable = false
+        documentTable.addTableColumn(column); documentTable.headerView = nil; documentTable.style = .sourceList
+        documentTable.identifier = .init("openDocuments"); documentTable.setAccessibilityLabel("已打开")
+        documentTable.delegate = self; documentTable.dataSource = self
+        documentScroll.documentView = documentTable; documentScroll.drawsBackground = false
+        documentScroll.hasVerticalScroller = true; documentScroll.autohidesScrollers = true
+        documentScroll.automaticallyAdjustsContentInsets = false
+        for subview in [documentHeading, documentScroll, folderHeading, scroll] as [NSView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(subview)
+            subview.isHidden = subview !== scroll
+        }
+        // 两个列表独立滚动。文件夹模式为目录树留出空间，单文件模式可用整个侧栏。
+        documentHeight.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            documentHeading.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            documentHeading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), documentHeadingHeight,
+            documentScroll.topAnchor.constraint(equalTo: documentHeading.bottomAnchor), documentHeight, documentLimit,
+            documentScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), documentScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            folderHeading.topAnchor.constraint(equalTo: documentScroll.bottomAnchor),
+            folderHeading.leadingAnchor.constraint(equalTo: documentHeading.leadingAnchor), folderHeadingHeight,
+            scroll.topAnchor.constraint(equalTo: folderHeading.bottomAnchor), scroll.bottomAnchor.constraint(equalTo: newButton.topAnchor, constant: -8),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+
+    func setOpenDocuments(_ documents: [OpenDocument], current: ObjectIdentifier?, showFolder: Bool) {
+        _ = view
+        let folderVisible = !scroll.isHidden
+        guard self.documents != documents || currentDocument != current || folderVisible != showFolder else { return }
+        self.documents = documents; currentDocument = current
+        documentHeading.isHidden = documents.isEmpty; documentScroll.isHidden = documents.isEmpty
+        folderHeading.isHidden = !showFolder || documents.isEmpty
+        documentHeadingHeight.constant = documentHeading.isHidden ? 0 : 30
+        folderHeadingHeight.constant = folderHeading.isHidden ? 0 : 30
+        scroll.isHidden = !showFolder; emptyLabel.isHidden = !showFolder || !folderEmpty
+        if showFolder { hideFolder.isActive = false; documentLimit.isActive = true }
+        else { documentLimit.isActive = false; hideFolder.isActive = true }
+
+        updatingDocuments = true
+        defer { updatingDocuments = false }
+        var seen = Set<String>()
+        duplicateTitles = Set(documents.map(\.title).filter { !seen.insert($0).inserted })
+        documentTable.reloadData()
+        documentHeight.constant = documents.isEmpty ? 0 : documentTable.rect(ofRow: documents.count - 1).maxY + 4
+        if let row = documents.firstIndex(where: { $0.id == current }) {
+            documentTable.selectRowIndexes([row], byExtendingSelection: false)
+            documentTable.scrollRowToVisible(row)
+        } else { documentTable.deselectAll(nil) }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { documents.count }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        duplicateTitles.contains(documents[row].title) ? 40 : 26
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let id = NSUserInterfaceItemIdentifier("openDocumentCell")
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? OpenDocumentCell ?? OpenDocumentCell(id)
+        let document = documents[row]
+        cell.configure(document, current: currentDocument == document.id, showPath: duplicateTitles.contains(document.title))
+        cell.onClose = { [weak self] in self?.onCloseDocument?(document.id) }
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !updatingDocuments, notification.object as? NSTableView === documentTable else { return }
+        let row = documentTable.selectedRow
+        if documents.indices.contains(row), documents[row].id != currentDocument { onActivateDocument?(documents[row].id) }
+        // 激活另一个窗口后，本窗口仍然显示原来的文档。
+        updatingDocuments = true
+        if let current = documents.firstIndex(where: { $0.id == currentDocument }) {
+            documentTable.selectRowIndexes([current], byExtendingSelection: false)
+        } else { documentTable.deselectAll(nil) }
+        updatingDocuments = false
+    }
+
+    private final class OpenDocumentCell: NSTableCellView {
+        private let title = makeLabel(), path = makeLabel(size: 11, color: .secondaryLabelColor)
+        private let close = NSButton(image: sfSymbol("xmark", "关闭")!, target: nil, action: nil)
+        private var current = false
+        var onClose: (() -> Void)?
+
+        init(_ id: NSUserInterfaceItemIdentifier) {
+            super.init(frame: .zero); identifier = id
+            let icon = NSImageView(); icon.contentTintColor = .secondaryLabelColor
+            title.lineBreakMode = .byTruncatingMiddle; path.lineBreakMode = .byTruncatingHead
+            for label in [title, path] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+            let labels = makeStack([title, path], .vertical, alignment: .leading, spacing: 0)
+            close.identifier = .init("closeDocument"); close.isBordered = false; close.bezelStyle = .regularSquare
+            close.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+            close.target = self; close.action = #selector(closeTapped)
+            for subview in [icon, labels, close] as [NSView] { subview.translatesAutoresizingMaskIntoConstraints = false; addSubview(subview) }
+            imageView = icon; textField = title
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2), icon.centerYAnchor.constraint(equalTo: centerYAnchor), icon.widthAnchor.constraint(equalToConstant: 16),
+                labels.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), labels.centerYAnchor.constraint(equalTo: centerYAnchor),
+                labels.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
+                close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2), close.centerYAnchor.constraint(equalTo: centerYAnchor),
+                close.widthAnchor.constraint(equalToConstant: 22), close.heightAnchor.constraint(equalToConstant: 22),
+            ])
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        func configure(_ document: OpenDocument, current: Bool, showPath: Bool) {
+            self.current = current
+            title.stringValue = document.title
+            imageView?.image = sfSymbol(document.isDraft ? "square.and.pencil" : "doc.text")
+            let url = document.isDraft ? nil : document.url
+            path.stringValue = url.map { ($0.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath } ?? ""
+            path.isHidden = !showPath || url == nil
+            toolTip = url?.path ?? document.title
+            close.toolTip = "关闭 \(document.title)"; close.setAccessibilityLabel(close.toolTip)
+            updateClose(hovering: false)
+        }
+
+        private func updateClose(hovering: Bool) {
+            close.isHidden = !current && !hovering && !NSWorkspace.shared.isVoiceOverEnabled
+        }
+        override func mouseEntered(with event: NSEvent) { updateClose(hovering: true) }
+        override func mouseExited(with event: NSEvent) { updateClose(hovering: false) }
+        @objc private func closeTapped() { onClose?() }
+    }
 }
 
 @MainActor

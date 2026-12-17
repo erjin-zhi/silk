@@ -57,7 +57,7 @@ import Testing
         #expect(window.docView.lastFragment == "计划")
     }
 
-    @Test func 复用文件夹窗口时成功打开单个文件才切换布局_再打开目录展开侧栏() throws {
+    @Test func 比较时保留原布局_成功后另开单文件_重开目录不新增标签() throws {
         let env = DraftAndLaunchTests.Env(), app = env.app()
         defer { app.windows.forEach { $0.window?.close() } }
         let a = env.dir.write("notes/a.md", "A"), b = env.dir.write("notes/b.md", "B")
@@ -69,24 +69,27 @@ import Testing
         let collapsed = window.isSidebarCollapsed
         window.docView.beginComparing()
         app.open(b)
+        #expect(app.windows.count == 1)
         #expect(!window.isSingleFile)
         #expect(window.isSidebarCollapsed == collapsed)
         #expect(window.docView.mode == .split)
         window.docView.finishComparing(.close)
 
         app.open(b)
-        #expect(window.docView.fileURL == b)
-        #expect(window.isSingleFile)
-        #expect(window.isSidebarCollapsed)
-        #expect(window.docView.mode == .read)
+        let second = try #require(app.windows.last)
+        #expect(app.windows.map { $0.docView.fileURL } == [a, b])
+        #expect(window.docView.mode == .split)
+        #expect(second.isSingleFile)
+        #expect(second.isSidebarCollapsed)
+        #expect(second.docView.mode == .read)
         app.open(folder)
-        #expect(app.windows.count == 1)
-        #expect(!window.isSingleFile)
-        #expect(!window.isSidebarCollapsed)
-        #expect(window.docView.fileURL == b)
+        #expect(app.windows.count == 2)
+        #expect(!second.isSingleFile)
+        #expect(!second.isSidebarCollapsed)
+        #expect(second.docView.fileURL == b)
     }
 
-    @Test func 多选文件能从单文件切回文件夹_跨工作区跳转沿用原有模式() throws {
+    @Test func 多选文件展开已打开列表_跨工作区跳转沿用原有模式() throws {
         let env = DraftAndLaunchTests.Env(), app = env.app()
         defer { app.windows.forEach { $0.window?.close() } }
         let a = env.dir.write("notes/a.md", "A"), b = env.dir.write("notes/b.md", "B")
@@ -94,10 +97,9 @@ import Testing
         app.open(a)
         app.application(NSApplication.shared, open: [a, b])
         let window = try #require(app.windows.first)
-        #expect(app.windows.count == 1)
-        #expect(window.docView.fileURL == b)
-        #expect(!window.isSingleFile)
-        #expect(!window.isSidebarCollapsed)
+        #expect(app.windows.map { $0.docView.fileURL } == [a, b])
+        #expect(app.windows.allSatisfy { !$0.isSingleFile && !$0.isSidebarCollapsed })
+        #expect(!window.workspace.showsFolder)
         app.open(c, fragment: "标题", presentation: .navigation)
         let other = try #require(app.windows.last)
         #expect(!other.isSingleFile)

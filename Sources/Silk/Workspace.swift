@@ -106,17 +106,33 @@ final class FileNode: Sendable {
 final class Workspace {
     let root: URL
     private(set) var tree: FileNode, files: [FileNode] = []
-    var onTreeChange: (() -> Void)?, onFilesChange: ((Set<String>) -> Void)?
+    private(set) var hasScanned = false
+    var showsFolder = false
+    private struct Observer {
+        let treeChanged: () -> Void
+        let filesChanged: (Set<String>) -> Void
+    }
+    private var observers: [ObjectIdentifier: Observer] = [:]
     private var watcher: DirectoryWatcher?, rescanTask: Task<Void, Never>?, rescanPending = false
 
     init(root: URL) { self.root = root.standardizedFileURL; self.tree = FileNode(url: root, isDirectory: true) }
-    func start() {
+    // 同一根目录的标签页共用文件树和 FSEvents，最后一个关闭时才停止监听。
+    func observe(_ owner: AnyObject, treeChanged: @escaping () -> Void, filesChanged: @escaping (Set<String>) -> Void) {
+        observers[ObjectIdentifier(owner)] = Observer(treeChanged: treeChanged, filesChanged: filesChanged)
+        guard observers.count == 1 else { return }
         rescan(immediately: true)
         watcher = DirectoryWatcher(url: root) { [weak self] paths, structural in
-            self?.onFilesChange?(Set(paths)); if structural { self?.rescan(immediately: false) }
+            guard let self else { return }
+            let changed = Set(paths)
+            for observer in self.observers.values { observer.filesChanged(changed) }
+            if structural { self.rescan(immediately: false) }
         }
     }
-    func stop() { watcher?.stop(); watcher = nil; rescanTask?.cancel() }
+    func stopObserving(_ owner: AnyObject) {
+        observers.removeValue(forKey: ObjectIdentifier(owner))
+        guard observers.isEmpty else { return }
+        watcher?.stop(); watcher = nil; rescanTask?.cancel(); rescanTask = nil
+    }
     func contains(_ url: URL) -> Bool { Self.contains(url, in: root) }
     static func contains(_ url: URL, in root: URL) -> Bool { url.standardizedFileURL.path.hasPrefix(root.path.hasSuffix("/") ? root.path : root.path + "/") }
     func relativePath(of url: URL) -> String {
@@ -150,7 +166,8 @@ final class Workspace {
             if !immediately { try? await Task.sleep(for: .milliseconds(250)) }
             let tree = await Task.detached(priority: .userInitiated) { FileNode.scan(root) }.value
             guard let self, !Task.isCancelled else { return }
-            self.tree = tree; self.files = tree.allFiles; self.rescanTask = nil; self.onTreeChange?()
+            self.tree = tree; self.files = tree.allFiles; self.rescanTask = nil; self.hasScanned = true
+            for observer in self.observers.values { observer.treeChanged() }
             if self.rescanPending { self.rescanPending = false; self.rescan(immediately: false) }
         }
     }

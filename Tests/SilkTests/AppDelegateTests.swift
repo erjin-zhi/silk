@@ -18,7 +18,7 @@ import Testing
         app.windows.forEach { $0.window?.close() }
     }
 
-    @Test func 打开已有窗口里的文件时带上锚点() throws {
+    @Test func 打开同目录文件时保留上一份并定位新文件的锚点() throws {
         let dir = TempDir()
         let a = dir.write("a.md", "#")
         let b = dir.write("b.md", "## 第二节\n")
@@ -27,9 +27,9 @@ import Testing
         app.open(a)
         app.open(b, fragment: "第二节")
 
-        #expect(app.windows.count == 1)
-        #expect(app.windows.first?.docView.fileURL == b)
-        #expect(app.windows.first?.docView.lastFragment == "第二节")
+        #expect(app.windows.map { $0.docView.fileURL } == [a, b])
+        #expect(app.windows.first?.docView.lastFragment == nil)
+        #expect(app.windows.last?.docView.lastFragment == "第二节")
         app.windows.forEach { $0.window?.close() }
     }
 }

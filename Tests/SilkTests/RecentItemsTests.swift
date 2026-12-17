@@ -130,9 +130,10 @@ import Testing
         child.openFile(file)
         child.openFile(other)
         try pick(file, in: app.recentItems.makeMenu())
-        #expect(app.windows.count == 2)
-        #expect(app.windows.first?.docView.fileURL == parent)
+        #expect(app.windows.map { $0.docView.fileURL } == [parent, file, other])
         #expect(child.docView.fileURL == file)
+        #expect(app.windowDisplaying(file) === child)
+        #expect(app.windows.last?.workspace === child.workspace)
     }
 
     @Test func 同一文件的符号链接和真实路径只保留最后一次打开的路径() throws {

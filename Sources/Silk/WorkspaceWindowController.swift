@@ -2,16 +2,19 @@ import AppKit
 
 @MainActor
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
-    let workspace: Workspace, isDraft: Bool, docView: DocumentViewController
+    private(set) var workspace: Workspace
+    let isDraft: Bool, docView: DocumentViewController
+    var isBusy: Bool { docView.isComparing || docView.isRewriting || docView.leavePromptOpen }
     private(set) var isSingleFile: Bool
     var isSidebarCollapsed: Bool { splitController.splitViewItems[0].isCollapsed }
-    private let splitController = NSSplitViewController(), sidebar = SidebarViewController(), recentItems: RecentItems?, drafts: DraftStore
+    private let splitController = NSSplitViewController(), sidebar = SidebarViewController(), drafts: DraftStore
     private var modeGroup: NSToolbarItemGroup?, scanned = false, closeWithoutAsking = false
     private var toolbarHovers: [IconHover] = []
     private lazy var quickOpenPanel = QuickOpenPanel()
     private(set) lazy var searchPanel = FolderSearchPanel()
     private(set) var rewritePanel: NSPanel?
-    var saveDirectory: URL?, onClose: (() -> Void)?, onStateChange: (() -> Void)?, onDraftSaved: ((URL) -> Void)?, onNewDraft: ((WorkspaceWindowController) -> Void)?
+    weak var appDelegate: AppDelegate?
+    var saveDirectory: URL?
 
     enum DraftChoice { case save, delete, cancel }
     lazy var promptForDraft: (@escaping (DraftChoice) -> Void) -> Void = { [weak self] in self?.showDraftAlert($0) }
@@ -27,10 +30,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         f.origin = NSPoint(x: (area.midX - f.width / 2).rounded(), y: (area.midY - f.height / 2).rounded()); window.setFrame(f, display: false)
     }
 
-    init(root: URL, initialFile: URL?, draft: Bool = false, drafts: DraftStore = .standard, recentItems: RecentItems? = nil, singleFile: Bool = false) {
-        workspace = Workspace(root: root); self.recentItems = recentItems; self.isDraft = draft; self.drafts = drafts
+    convenience init(root: URL, initialFile: URL?, drafts: DraftStore = .standard) {
+        let workspace = Workspace(root: root)
+        workspace.showsFolder = true
+        self.init(workspace: workspace, initialFile: initialFile, drafts: drafts)
+    }
+
+    init(workspace: Workspace, initialFile: URL?, draft: Bool = false, drafts: DraftStore, recentItems: RecentItems? = nil, singleFile: Bool = false) {
+        self.workspace = workspace; self.isDraft = draft; self.drafts = drafts
         isSingleFile = singleFile
-        let historyRoot = draft ? root.appending(path: ".history") : drafts.historyRoot
+        let historyRoot = draft ? workspace.root.appending(path: ".history") : drafts.historyRoot
         docView = DocumentViewController(singleFile: singleFile, historyRoot: historyRoot)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.minSize = NSSize(width: 560, height: 360); window.toolbarStyle = .unified; window.titleVisibility = .visible; window.tabbingMode = .preferred; window.isReleasedWhenClosed = false
@@ -52,27 +61,65 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         toolbar.items.first { $0.itemIdentifier == .toggleSidebar }?.image = ToolbarIcon.sidebar.image
         if !window.setFrameUsingName(Self.frameAutosaveName) { Self.centerOnScreen(window) }; window.setFrameAutosaveName(Self.frameAutosaveName)
 
-        sidebar.onSelect = { [weak self] in self?.openFile($0) }; sidebar.onNew = { [weak self] in if let self { self.onNewDraft?(self) } }
+        sidebar.onSelect = { [weak self] in self?.openFile($0) }
+        sidebar.onNew = { [weak self] in if let self { self.appDelegate?.newDraft(self) } }
+        sidebar.onActivateDocument = { [weak self] in self?.appDelegate?.activateDocument($0) }
+        sidebar.onCloseDocument = { [weak self] in self?.appDelegate?.closeDocument($0) }
         docView.onDirtyChange = { [weak self] in self?.window?.isDocumentEdited = $0 }; docView.onModeChange = { [weak self] in self?.updateModeControl($0) }
         docView.onOpenLink = { [weak self] u, w in self?.openLink(u, wiki: w) }; docView.onPreviewRewrite = { [weak self] in self?.presentRewrite(previewContext: $0) }
         docView.onCompare = { [weak self] in self?.compareWithDisk(nil) }; docView.onRewriteSelectionChange = { [weak self] c, f in self?.rewriteSelectionChanged(previewContext: c, focus: f) }
         docView.onAIButton = { [weak self] in $0 ? self?.docView.rewriteFromPreviewButton() : self?.presentRewrite() }
-        workspace.onTreeChange = { [weak self] in self?.treeDidChange() }; workspace.onFilesChange = { [weak self] p in self?.docView.filesDidChange(p); self?.sidebar.filesDidChange(p) }
-        workspace.start(); updateTitle()
-        if let initialFile { openFile(initialFile, recordRecent: false, singleFile: singleFile) }
+        observeWorkspace()
+        if let initialFile { displayFile(initialFile, singleFile: singleFile) }
         if draft { docView.autosaveWhileTyping = true; if docView.mode == .read { docView.setMode(.split, remember: false) } }
         DebugHooks.log("窗口已创建")
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func openFile(_ url: URL, fragment: String? = nil, recordRecent: Bool = true, singleFile: Bool? = nil, then: (() -> Void)? = nil) {
-        let singleFile = singleFile ?? (isSingleFile && isSidebarCollapsed)
+    func useWorkspace(_ folder: Workspace) {
+        guard workspace !== folder else { return }
+        workspace.stopObserving(self)
+        workspace = folder
+        observeWorkspace()
+    }
+
+    private func observeWorkspace() {
+        workspace.observe(self, treeChanged: { [weak self] in self?.treeDidChange() }, filesChanged: { [weak self] paths in
+            self?.docView.filesDidChange(paths); self?.sidebar.filesDidChange(paths)
+        })
+        scanned = workspace.hasScanned
+        if workspace.showsFolder && scanned { sidebar.setTree(workspace.tree, scanned: true) }
+        updateTitle()
+    }
+
+    func setOpenDocuments(_ documents: [SidebarViewController.OpenDocument]) {
+        sidebar.setOpenDocuments(documents, current: docView.fileURL == nil ? nil : ObjectIdentifier(self), showFolder: workspace.showsFolder)
+        if workspace.showsFolder && workspace.hasScanned { sidebar.setTree(workspace.tree, scanned: true) }
+    }
+
+    func activate(expandSidebar: Bool = false) {
+        guard let window else { return }
+        if expandSidebar { splitController.splitViewItems[0].isCollapsed = false }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.tabGroup?.selectedWindow = window
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // 树、搜索和文内链接都交给同一个入口，定位操作要落在实际显示文件的标签页上。
+    func openFile(_ url: URL, fragment: String? = nil, then: ((WorkspaceWindowController) -> Void)? = nil) {
+        guard let appDelegate else { return displayFile(url, fragment: fragment, singleFile: isSingleFile, then: then) }
+        sidebar.select(docView.fileURL)
+        appDelegate.open(url, fragment: fragment, preferredRoot: workspace.root, presentation: .navigation, from: self, then: then)
+    }
+
+    func displayFile(_ url: URL, fragment: String? = nil, singleFile: Bool,
+                     then: ((WorkspaceWindowController) -> Void)? = nil) {
         let switching = docView.fileURL?.path != url.path
         docView.open(url, fragment: fragment, singleFile: singleFile) { [weak self] opened in
             guard let self else { return }
             guard opened else {
                 if let cur = self.docView.fileURL { self.sidebar.select(cur) }
-                else if self.isSingleFile { self.docView.showPlaceholder("无法读取「\(url.lastPathComponent)」，请检查文件和读取权限。") }
+                else { self.docView.showPlaceholder("无法读取「\(url.lastPathComponent)」，请检查文件和读取权限。") }
                 return
             }
             if switching {
@@ -85,22 +132,30 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                 }
             }
             self.sidebar.select(url); self.updateTitle()
-            if recordRecent && !self.isDraft { self.recentItems?.note(url, isDirectory: false, workspaceRoot: self.workspace.root) }
-            self.quickOpenPanel.noteOpened(url); self.onStateChange?(); then?()
+            self.quickOpenPanel.noteOpened(url)
+            if switching { self.appDelegate?.documentsChanged() }
+            then?(self)
         }
     }
-    func showFolder() {
+
+    func showFileList() {
         if isSingleFile { isSingleFile = false; docView.useFolderMode() }
         splitController.splitView.autosaveName = "SilkSidebar"
-        splitController.splitViewItems[0].isCollapsed = false
-        onStateChange?()
+        activate(expandSidebar: true)
     }
     func confirmClosing(_ proceed: @escaping (Bool) -> Void) { if docView.isComparing && docView.isDirty { NSSound.beep(); window?.makeKeyAndOrderFront(nil); return proceed(false) }; docView.confirmLeaving(proceed) }
     func saveIfNeeded() { docView.saveIfNeeded() }
 
     private func treeDidChange() {
-        let first = !scanned; scanned = true; sidebar.setTree(workspace.tree, scanned: true)
-        if first, !isSingleFile, docView.fileURL == nil { if let f = workspace.defaultFile { openFile(f, recordRecent: false) } else { docView.showPlaceholder("这个文件夹里还没有 Markdown 文件。") } }
+        let first = !scanned; scanned = true
+        guard workspace.showsFolder else { return }
+        sidebar.setTree(workspace.tree, scanned: true)
+        if first, !isSingleFile, docView.fileURL == nil {
+            if let file = workspace.defaultFile {
+                if appDelegate?.windowDisplaying(file) == nil { displayFile(file, singleFile: false) }
+                else { docView.showPlaceholder("请在侧栏中选择文件。") }
+            } else { docView.showPlaceholder("这个文件夹里还没有 Markdown 文件。") }
+        }
         if let f = docView.fileURL { sidebar.select(f) }
     }
 
@@ -128,7 +183,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let ws = NSWorkspace.shared
         switch ConfigStore.shared.config.link.destination(for: target, directory: isDir.boolValue) {
         case .finder: ws.activateFileViewerSelecting([target])
-        case .silk: if workspace.contains(target) { openFile(target, fragment: fragment) } else { (NSApp.delegate as? AppDelegate)?.open(target, fragment: fragment, presentation: .navigation) }
+        case .silk: openFile(target, fragment: fragment)
         case .browser(let app): ws.open([target], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
         case .system: ws.open(target)
         }
@@ -147,7 +202,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                 try Data(text.utf8).write(to: url, options: .atomic)
                 try self.docView.history?.copyVersions(to: url, root: self.drafts.historyRoot)
             } catch { self.showError(error); return completion?(false) ?? () }
-            if let d = self.docView.fileURL { self.drafts.delete(d) }; self.closeWithoutAsking = true; self.window?.close(); self.onDraftSaved?(url); completion?(true)
+            if let d = self.docView.fileURL { self.drafts.delete(d) }; self.closeWithoutAsking = true; self.window?.close(); self.appDelegate?.open(url, presentation: .navigation); completion?(true)
         }
     }
 
@@ -245,8 +300,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         guard !isDraft, let window else { return }; let sel = docView.selectedText
         searchPanel.show(over: window, workspace: workspace, query: sel.count <= 200 && !sel.contains("\n") ? sel : nil) { [weak self] m, q in self?.openSearchResult(m, query: q) }
     }
-    func openSearchResult(_ match: FolderSearch.Match, query: String) {
-        copyToPasteboard(query, board: NSPasteboard(name: .find)); openFile(match.url) { [weak self] in self?.docView.reveal(line: match.line, range: match.range) }
+    func openSearchResult(_ match: FolderSearch.Match, query: String, board: NSPasteboard = NSPasteboard(name: .find)) {
+        copyToPasteboard(query, board: board)
+        openFile(match.url) { $0.docView.reveal(line: match.line, range: match.range) }
     }
 
     @objc func showReadMode(_ s: Any?) { docView.setMode(.read) }
@@ -297,7 +353,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         docView.confirmLeaving { [weak self] ok in if decided == nil { decided = ok } else if ok { self?.window?.close() } }
         if let decided { return decided }; decided = false; return false
     }
-    func windowWillClose(_ n: Notification) { rewritePanel?.close(); if isDraft, draftIsEmpty, let d = docView.fileURL { drafts.delete(d) } else if !closeWithoutAsking { docView.saveIfNeeded() }; workspace.stop(); onClose?() }
+    func windowWillClose(_ n: Notification) { rewritePanel?.close(); if isDraft, draftIsEmpty, let d = docView.fileURL { drafts.delete(d) } else if !closeWithoutAsking { docView.saveIfNeeded() }; workspace.stopObserving(self); appDelegate?.windowClosed(self) }
     func windowDidResignKey(_ n: Notification) { toolbarHovers.forEach { $0.stop() }; docView.saveIfNeeded() }
     func windowDidBecomeKey(_ n: Notification) { installToolbarHovers() }
     func windowDidEndLiveResize(_ n: Notification) { installToolbarHovers() }
