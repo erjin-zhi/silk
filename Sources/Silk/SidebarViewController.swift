@@ -4,12 +4,14 @@ import AppKit
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     private let outline = NSOutlineView(), scroll = NSScrollView(), emptyLabel = makeLabel(size: 12, color: .secondaryLabelColor), newButton = NSButton()
     private let recentButton = NSPopUpButton(title: "最近打开", pullDownMenu: NSMenu())
+    private let recentArrow = RecentMenuArrow()
     private var root: FileNode?, expanded: Set<URL> = [], selected: URL?, reloading = false, modified: [String: Date] = [:], clock: Timer?
     private var newButtonHover: IconHover?
     var recentItems: RecentItems? {
         didSet {
             recentButton.menu = recentItems?.makeMenu()
             recentButton.isEnabled = recentItems != nil
+            recentArrow.observe(recentButton.menu)
         }
     }
     var onSelect: ((URL) -> Void)?, onNew: (() -> Void)?
@@ -25,7 +27,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
         recentButton.bezelStyle = .glass; recentButton.controlSize = .large; recentButton.preferredEdge = .maxY
         recentButton.toolTip = "最近打开的文件夹和文件"; recentButton.isEnabled = recentItems != nil
-        recentButton.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(recentButton)
+        // 下拉按钮的 .glass 仍会透出列表文字，用系统玻璃承载按钮，和「新建」一样模糊背景。
+        let recentGlass = RecentMenuGlass()
+        recentGlass.cornerRadius = recentButton.intrinsicContentSize.height / 2
+        recentGlass.effectIsInteractive = true
+        // 先保留系统箭头的空间，收窄侧栏时仍允许按钮适当压缩。
+        let width = recentGlass.widthAnchor.constraint(equalToConstant: recentButton.intrinsicContentSize.width)
+        width.priority = .defaultHigh
+        (recentButton.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        recentButton.alignment = .natural
+        recentGlass.contentView = recentButton
+        recentGlass.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(recentGlass)
+        recentArrow.translatesAutoresizingMaskIntoConstraints = false; recentButton.addSubview(recentArrow)
 
         newButton.title = "新建"; newButton.image = ToolbarIcon.sidebarDraft.image
         newButtonHover = IconHover(newButton, icons: [.sidebarDraft])
@@ -36,8 +49,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         emptyLabel.alignment = .center; emptyLabel.isHidden = true; view.addSubview(emptyLabel); emptyLabel.center(in: view)
         NSLayoutConstraint.activate([
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
-            recentButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14), recentButton.centerYAnchor.constraint(equalTo: newButton.centerYAnchor),
-            recentButton.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -8),
+            width, recentArrow.widthAnchor.constraint(equalToConstant: 14), recentArrow.heightAnchor.constraint(equalToConstant: 14),
+            recentArrow.trailingAnchor.constraint(equalTo: recentButton.trailingAnchor, constant: -8), recentArrow.centerYAnchor.constraint(equalTo: recentButton.centerYAnchor),
+            recentGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14), recentGlass.centerYAnchor.constraint(equalTo: newButton.centerYAnchor),
+            recentGlass.heightAnchor.constraint(equalTo: newButton.heightAnchor), recentGlass.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -8),
             newButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14), newButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
         ])
         clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshVisibleDates() } }
@@ -150,4 +165,69 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineViewSelectionDidChange(_ n: Notification) { guard !reloading, let node = outline.item(atRow: outline.selectedRow) as? FileNode, !node.isDirectory else { return }; selected = node.url; onSelect?(node.url) }
     func outlineViewItemDidExpand(_ n: Notification) { if let node = n.userInfo?["NSObject"] as? FileNode { expanded.insert(node.url) } }
     func outlineViewItemDidCollapse(_ n: Notification) { if !reloading, let node = n.userInfo?["NSObject"] as? FileNode { expanded.remove(node.url) } }
+}
+
+@MainActor
+private final class RecentMenuGlass: NSGlassEffectView {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        // 文件名恰好滚到按钮标题下方时，给玻璃加一层随外观切换的底色。
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        tintColor = (dark ? NSColor.black : .white).withAlphaComponent(0.45)
+    }
+}
+
+/// 保留系统下拉按钮的鼠标、键盘和辅助功能行为，箭头只跟随这个菜单的实际开合。
+@MainActor
+final class RecentMenuArrow: NSView {
+    let chevron = CAShapeLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(false)
+        wantsLayer = true
+        // AppKit 会重置视图自身图层的锚点，用独立图层绕箭头中心旋转。
+        let path = CGMutablePath()
+        path.addLines(between: [CGPoint(x: 2, y: 8), CGPoint(x: 6, y: 4), CGPoint(x: 10, y: 8)])
+        chevron.path = path; chevron.fillColor = nil; chevron.lineWidth = 1.8
+        chevron.lineJoin = .round; chevron.lineCap = .round
+        chevron.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
+        layer?.addSublayer(chevron)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { chevron.strokeColor = NSColor.labelColor.cgColor }
+    override func layout() {
+        super.layout()
+        chevron.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    func observe(_ menu: NSMenu?) {
+        let center = NotificationCenter.default
+        for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let menu { center.addObserver(self, selector: #selector(trackingChanged), name: name, object: menu) }
+        }
+        setExpanded(false, animated: false)
+    }
+
+    @objc private func trackingChanged(_ note: Notification) {
+        setExpanded(note.name == NSMenu.didBeginTrackingNotification, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    func setExpanded(_ expanded: Bool, animated: Bool) {
+        let angle: CGFloat = expanded ? .pi : 0
+        let current = (chevron.presentation() ?? chevron).affineTransform()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        chevron.setAffineTransform(CGAffineTransform(rotationAngle: angle))
+        if animated {
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = abs(atan2(current.b, current.a)); turn.toValue = angle
+            turn.duration = 0.15; turn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            chevron.add(turn, forKey: "turn")
+        } else { chevron.removeAnimation(forKey: "turn") }
+        CATransaction.commit()
+    }
 }

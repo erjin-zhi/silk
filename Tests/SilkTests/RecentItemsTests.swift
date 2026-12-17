@@ -4,9 +4,16 @@ import Testing
 
 @MainActor
 @Suite struct RecentItemsTests {
+    private func recentControl(in sidebar: SidebarViewController) throws -> (NSGlassEffectView, NSPopUpButton) {
+        let glass = try #require(sidebar.view.subviews.compactMap { $0 as? NSGlassEffectView }.first { $0.contentView is NSPopUpButton })
+        let button = try #require(glass.contentView as? NSPopUpButton)
+        #expect(button.title == "最近打开")
+        return (glass, button)
+    }
+
     private func sidebarMenu(_ controller: WorkspaceWindowController) throws -> NSMenu {
         let sidebar = try #require(controller.contentViewController?.children.first as? SidebarViewController)
-        let button = try #require(sidebar.view.subviews.compactMap { $0 as? NSPopUpButton }.first { $0.title == "最近打开" })
+        let (_, button) = try recentControl(in: sidebar)
         #expect(button.isEnabled && button.pullsDown)
         #expect(controller.window?.toolbar?.items.contains { $0.itemIdentifier.rawValue == "recent" } == false)
         return try #require(button.menu)
@@ -23,12 +30,54 @@ import Testing
         menu.performActionForItem(at: index)
     }
 
+    @Test func 最近打开箭头只跟随当前侧栏菜单开合() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        let sidebar = SidebarViewController()
+        sidebar.recentItems = app.recentItems
+        let (_, button) = try recentControl(in: sidebar)
+        let arrow = try #require(button.subviews.compactMap { $0 as? RecentMenuArrow }.first)
+        let layer = arrow.chevron, menu = try #require(button.menu)
+        sidebar.view.setFrameSize(NSSize(width: 250, height: 500))
+        sidebar.view.layoutSubtreeIfNeeded()
+        #expect(layer.anchorPoint == CGPoint(x: 0.5, y: 0.5))
+        #expect(layer.position == CGPoint(x: arrow.bounds.midX, y: arrow.bounds.midY))
+        #expect((button.cell as? NSPopUpButtonCell)?.arrowPosition == .noArrow)
+        #expect(arrow.hitTest(.zero) == nil)
+        let center = NotificationCenter.default
+        center.post(name: NSMenu.didBeginTrackingNotification, object: app.recentItems.makeMenu())
+        #expect(layer.affineTransform().a == 1)
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(layer.affineTransform().a == -1)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(layer.animation(forKey: "turn")?.duration == 0.15) }
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(layer.affineTransform().a == 1)
+        arrow.setExpanded(true, animated: false)
+        #expect(layer.affineTransform().a == -1 && layer.animation(forKey: "turn") == nil)
+        sidebar.recentItems = app.recentItems
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(layer.affineTransform().a == 1)
+    }
+
+    @Test func 最近打开的玻璃底色随系统外观切换() throws {
+        let sidebar = SidebarViewController()
+        let window = NSWindow(contentViewController: sidebar)
+        defer { window.close() }
+        let (glass, _) = try recentControl(in: sidebar)
+        #expect(glass.style == .regular && glass.effectIsInteractive)
+        window.appearance = NSAppearance(named: .darkAqua)
+        let dark = try #require(glass.tintColor?.usingColorSpace(.genericGray))
+        window.appearance = NSAppearance(named: .aqua)
+        let light = try #require(glass.tintColor?.usingColorSpace(.genericGray))
+        #expect(dark.whiteComponent < light.whiteComponent)
+        #expect(dark.alphaComponent > 0 && light.alphaComponent > 0)
+    }
+
     @Test func 侧栏收窄仍可打开最近记录_更新菜单不改变按钮标题() throws {
         let env = DraftAndLaunchTests.Env(), app = env.app()
         let sidebar = SidebarViewController()
         sidebar.recentItems = app.recentItems
         let view = sidebar.view
-        let recent = try #require(view.subviews.compactMap { $0 as? NSPopUpButton }.first)
+        let (glass, recent) = try recentControl(in: sidebar)
         let create = try #require(view.subviews.compactMap { $0 as? NSButton }.first { $0.title == "新建" })
         let menu = try #require(recent.menu)
         #expect(paths(menu).isEmpty)
@@ -41,7 +90,9 @@ import Testing
             view.setFrameSize(NSSize(width: width, height: 500))
             view.layoutSubtreeIfNeeded()
             #expect(!recent.isHidden && recent.frame.width > 72 && recent.frame.height > 20)
-            #expect(recent.frame.maxX <= create.frame.minX)
+            #expect(recent.convert(recent.bounds, to: view) == glass.frame)
+            #expect(glass.frame.height == create.frame.height && glass.frame.midY == create.frame.midY)
+            #expect(glass.frame.maxX <= create.frame.minX)
             #expect((create.imagePosition == .imageOnly) == (width == 180))
         }
     }
