@@ -28,7 +28,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var newButtonHover: IconHover?
     var recentItems: RecentItems? {
         didSet {
-            recentButton.menu = recentItems?.makeMenu()
+            recentButton.menu = recentItems?.makeMenu(fromSidebar: true)
             recentButton.isEnabled = recentItems != nil
             recentArrow.observe(recentButton.menu)
         }

@@ -36,11 +36,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         self.init(workspace: workspace, initialFile: initialFile, drafts: drafts)
     }
 
-    init(workspace: Workspace, initialFile: URL?, draft: Bool = false, drafts: DraftStore, recentItems: RecentItems? = nil, singleFile: Bool = false) {
+    init(workspace: Workspace, initialFile: URL?, draft: Bool = false, drafts: DraftStore, recentItems: RecentItems? = nil, presentation: OpenPresentation = .navigation) {
         self.workspace = workspace; self.isDraft = draft; self.drafts = drafts
-        isSingleFile = singleFile
+        isSingleFile = presentation.isSingleFile
         let historyRoot = draft ? workspace.root.appending(path: ".history") : drafts.historyRoot
-        docView = DocumentViewController(singleFile: singleFile, historyRoot: historyRoot)
+        docView = DocumentViewController(singleFile: presentation.isSingleFile, historyRoot: historyRoot)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.minSize = NSSize(width: 560, height: 360); window.toolbarStyle = .unified; window.titleVisibility = .visible; window.tabbingMode = .preferred; window.isReleasedWhenClosed = false
         super.init(window: window)
@@ -51,10 +51,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         splitController.addSplitViewItem(sidebarItem); splitController.addSplitViewItem(contentItem)
         let hasSaved = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames SilkSidebar") != nil
         // 单文件的临时收起状态不能写进文件夹窗口共用的布局。
-        if !singleFile { splitController.splitView.autosaveName = "SilkSidebar" }
+        if !isSingleFile { splitController.splitView.autosaveName = "SilkSidebar" }
         window.contentViewController = splitController; window.setContentSize(NSSize(width: 1180, height: 780))
-        if singleFile || !hasSaved { splitController.splitView.setPosition(250, ofDividerAt: 0) }
-        if singleFile { sidebarItem.isCollapsed = true }
+        if isSingleFile || !hasSaved { splitController.splitView.setPosition(250, ofDividerAt: 0) }
+        if presentation.collapsesSidebar { sidebarItem.isCollapsed = true }
 
         let toolbar = NSToolbar(identifier: "SilkToolbar"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
         toolbar.centeredItemIdentifiers = [Self.modeItem]; window.toolbar = toolbar; window.delegate = self
@@ -70,7 +70,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         docView.onCompare = { [weak self] in self?.compareWithDisk(nil) }; docView.onRewriteSelectionChange = { [weak self] c, f in self?.rewriteSelectionChanged(previewContext: c, focus: f) }
         docView.onAIButton = { [weak self] in $0 ? self?.docView.rewriteFromPreviewButton() : self?.presentRewrite() }
         observeWorkspace()
-        if let initialFile { displayFile(initialFile, singleFile: singleFile) }
+        if let initialFile { displayFile(initialFile, presentation: presentation) }
         if draft { docView.autosaveWhileTyping = true; if docView.mode == .read { docView.setMode(.split, remember: false) } }
         DebugHooks.log("窗口已创建")
     }
@@ -109,15 +109,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     // 树、搜索和文内链接都交给同一个入口，定位操作要落在实际显示文件的标签页上。
     func openFile(_ url: URL, fragment: String? = nil, then: ((WorkspaceWindowController) -> Void)? = nil) {
-        guard let appDelegate else { return displayFile(url, fragment: fragment, singleFile: isSingleFile, then: then) }
+        guard let appDelegate else { return displayFile(url, fragment: fragment, presentation: isSingleFile ? .singleFile : .navigation, then: then) }
         sidebar.select(docView.fileURL)
         appDelegate.open(url, fragment: fragment, preferredRoot: workspace.root, presentation: .navigation, from: self, then: then)
     }
 
-    func displayFile(_ url: URL, fragment: String? = nil, singleFile: Bool,
+    func displayFile(_ url: URL, fragment: String? = nil, presentation: OpenPresentation,
                      then: ((WorkspaceWindowController) -> Void)? = nil) {
         let switching = docView.fileURL?.path != url.path
-        docView.open(url, fragment: fragment, singleFile: singleFile) { [weak self] opened in
+        docView.open(url, fragment: fragment, singleFile: presentation.isSingleFile) { [weak self] opened in
             guard let self else { return }
             guard opened else {
                 if let cur = self.docView.fileURL { self.sidebar.select(cur) }
@@ -125,10 +125,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                 return
             }
             if switching {
-                self.isSingleFile = singleFile
-                if singleFile {
+                self.isSingleFile = presentation.isSingleFile
+                if presentation.isSingleFile {
                     self.splitController.splitView.autosaveName = nil
-                    self.splitController.splitViewItems[0].isCollapsed = true
+                    if presentation.collapsesSidebar { self.splitController.splitViewItems[0].isCollapsed = true }
                 } else if self.splitController.splitView.autosaveName == nil {
                     self.splitController.splitView.autosaveName = "SilkSidebar"
                 }
@@ -154,7 +154,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         sidebar.setTree(workspace.tree, scanned: true)
         if first, !isSingleFile, docView.fileURL == nil {
             if let file = workspace.defaultFile {
-                if appDelegate?.windowDisplaying(file) == nil { displayFile(file, singleFile: false) }
+                if appDelegate?.windowDisplaying(file) == nil { displayFile(file, presentation: .navigation) }
                 else { docView.showPlaceholder("请在侧栏中选择文件。") }
             } else { docView.showPlaceholder("这个文件夹里还没有 Markdown 文件。") }
         }

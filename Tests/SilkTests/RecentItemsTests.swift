@@ -97,6 +97,140 @@ import Testing
         }
     }
 
+    @Test func 从侧栏连续打开最近文件_新标签和已打开标签都保留侧栏() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let a = env.dir.write("notes/a.md", "A"), b = env.dir.write("notes/b.md", "B")
+        let c = env.dir.write("other/sub/c.md", "C"), root = env.dir.url.appending(path: "other")
+        let d = env.dir.write("notes/d.md", "D")
+        app.application(NSApplication.shared, open: [a])
+        let first = try #require(app.windowDisplaying(a))
+        first.docView.setMode(.source, remember: false)
+        #expect(first.isSidebarCollapsed)
+        app.open(b)
+        let source = try #require(app.windowDisplaying(b))
+        source.activate(expandSidebar: true)
+        app.recentItems.note(c, isDirectory: false, workspaceRoot: root)
+
+        let menu = try sidebarMenu(source)
+        #expect(paths(menu).first == c.path)
+        #expect(!source.isSidebarCollapsed)
+        try pick(c, in: menu)
+        let opened = try #require(app.windowDisplaying(c))
+        #expect(!opened.isSidebarCollapsed)
+        #expect(opened.docView.mode == .read)
+        #expect(opened.workspace.root.path == root.path)
+
+        try pick(a, in: sidebarMenu(opened))
+        #expect(app.windows.count == 3)
+        #expect(app.windowDisplaying(a) === first)
+        #expect(!first.isSidebarCollapsed)
+        #expect(first.docView.mode == .source)
+        #expect(!source.isSidebarCollapsed && !opened.isSidebarCollapsed)
+
+        app.application(NSApplication.shared, open: [d])
+        let external = try #require(app.windowDisplaying(d))
+        #expect(external.isSidebarCollapsed)
+        #expect(!first.isSidebarCollapsed)
+    }
+
+    @Test func 从侧栏最近打开首份文件时复用文件夹窗口且不收起侧栏() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let file = env.dir.write("notes/plan.md", "计划")
+        app.open(file.deletingLastPathComponent())
+        let folder = try #require(app.windows.first)
+        app.recentItems.note(file, isDirectory: false)
+        try pick(file, in: sidebarMenu(folder))
+        #expect(app.windowDisplaying(file) === folder)
+        #expect(!folder.isSidebarCollapsed)
+        #expect(folder.workspace.showsFolder)
+        #expect(folder.docView.mode == .read)
+    }
+
+    @Test func 最近打开时间按照经过的整分钟整小时和整天显示() {
+        let now = Date.now
+        for (seconds, label) in [(-1, "刚刚"), (59, "刚刚"), (60, "1 分钟前"), (3599, "59 分钟前"),
+                                 (3600, "1 小时前"), (86399, "23 小时前"), (86400, "1 天前"), (259200, "3 天前")] {
+            #expect(RecentItems.timeLabel(for: now.addingTimeInterval(-Double(seconds)), now: now) == label)
+        }
+    }
+
+    @Test func 侧栏最近打开按路径记住时间_重开只更新对应文件并保留父目录() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        let a = env.dir.write("项目一/计划.md", "A"), b = env.dir.write("项目二/计划.md", "B")
+        let folder = a.deletingLastPathComponent()
+        let date = Date.now.addingTimeInterval(-320)
+        app.recentItems.note(folder, isDirectory: true, at: date.addingTimeInterval(-3 * 86400))
+        app.recentItems.note(a, isDirectory: false, at: date.addingTimeInterval(-86400))
+        app.recentItems.note(b, isDirectory: false, at: date.addingTimeInterval(-2 * 3600))
+        app.recentItems.note(a, isDirectory: false, at: date)
+
+        let restored = env.app()
+        let sidebar = SidebarViewController()
+        sidebar.recentItems = restored.recentItems
+        let (_, button) = try recentControl(in: sidebar)
+        let menu = try #require(button.menu)
+        #expect(paths(menu) == [folder.path, a.path, b.path])
+        let items = menu.items.filter { $0.representedObject is URL }
+        try #require(items.count == 3)
+        #expect(items.compactMap { $0.badge?.stringValue } == ["3 天前", "5 分钟前", "2 小时前"])
+        #expect(items.map(\.title) == ["项目一", "计划.md", "计划.md"])
+        #expect(items.allSatisfy { $0.subtitle?.contains("上次打开") != true })
+        #expect(items[1].subtitle?.hasSuffix("项目一") == true && items[2].subtitle?.hasSuffix("项目二") == true)
+        #expect(restored.recentItems.makeMenu().items.allSatisfy { $0.badge == nil })
+
+        restored.recentItems.apply(RecentConfig(folders: 0, files: 1))
+        func savedTimes() -> [String: Date]? { env.defaults.dictionary(forKey: "recentItems")?["lastOpened"] as? [String: Date] }
+        #expect(savedTimes() == [a.path: date])
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let clear = try #require(menu.items.firstIndex { $0.title == "清空记录" })
+        menu.performActionForItem(at: clear)
+        #expect(savedTimes()?.isEmpty == true)
+    }
+
+    @Test func 侧栏长文件名和路径不撑宽菜单_点选仍打开完整路径() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let name = "2027年度项目阶段性验收报告（含修订记录）最终版 2.md"
+        let file = env.dir.write("项目资料归档/第一季度/阶段性复盘与验收报告/文档和模板/区域资料汇总/\(name)", "A")
+        app.recentItems.note(file, isDirectory: false, at: .now.addingTimeInterval(-3 * 86400))
+        let menu = app.recentItems.makeMenu(fromSidebar: true)
+        let item = try #require(menu.items.first { $0.representedObject is URL })
+        #expect(menu.size.width <= 290)
+        #expect(item.title.hasPrefix("2027") && item.title.contains("…") && item.title.hasSuffix("2.md"))
+        #expect(item.subtitle?.hasSuffix("区域资料汇总") == true)
+        #expect(item.badge?.stringValue == "3 天前")
+        #expect(item.toolTip == file.path)
+        #expect(app.recentItems.makeMenu().item(withTitle: name) != nil)
+        try pick(file, in: menu)
+        #expect(app.windows.first?.docView.fileURL == file)
+    }
+
+    @Test func 旧历史不猜测时间_点选成功后才记录且恢复会话不刷新() throws {
+        let env = DraftAndLaunchTests.Env()
+        let file = env.dir.write("旧项目/计划.md", "A")
+        env.defaults.set(["files": [file.path]], forKey: "recentItems")
+        let app = env.app()
+        let menu = app.recentItems.makeMenu(fromSidebar: true)
+        let old = try #require(menu.item(withTitle: "计划.md"))
+        #expect(old.badge == nil && old.subtitle?.hasSuffix("旧项目") == true)
+        let before = Date.now
+        try pick(file, in: menu)
+        let dates = try #require(env.defaults.dictionary(forKey: "recentItems")?["lastOpened"] as? [String: Date])
+        let opened = try #require(dates[file.path])
+        #expect(opened >= before && opened <= Date.now)
+        #expect(app.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        app.windows.forEach { $0.window?.close() }
+
+        let restored = env.app()
+        defer { restored.windows.forEach { $0.window?.close() } }
+        restored.restoreLastSession()
+        let recent = try sidebarMenu(#require(restored.windows.first))
+        #expect(recent.item(withTitle: "计划.md")?.badge?.stringValue == "刚刚")
+        #expect(env.defaults.dictionary(forKey: "recentItems")?["lastOpened"] as? [String: Date] == dates)
+    }
+
     @Test func 从最近打开深层文件时恢复原工作区_再打开目录复用同一个窗口() throws {
         let env = DraftAndLaunchTests.Env()
         let root = env.dir.url.appending(path: "notes")

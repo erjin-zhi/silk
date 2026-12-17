@@ -1,6 +1,14 @@
 import AppKit
 import UniformTypeIdentifiers
 
+enum OpenPresentation {
+    case singleFile, sidebarRecent, batch, navigation
+
+    // 从侧栏翻阅历史文件时仍优先阅读，但保留侧栏方便继续选择。
+    var isSingleFile: Bool { self == .singleFile || self == .sidebarRecent }
+    var collapsesSidebar: Bool { self == .singleFile }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var windows: [WorkspaceWindowController] = [], terminating = false
@@ -12,7 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     init(defaults: UserDefaults = .standard, drafts: DraftStore = .standard, systemRecents: (any SystemRecentDocuments)? = nil) {
         self.defaults = defaults; self.drafts = drafts; recentItems = RecentItems(defaults: defaults, system: systemRecents)
-        super.init(); recentItems.onOpen = { [weak self] u, r in self?.open(u, preferredRoot: r) }
+        super.init()
+        recentItems.onOpen = { [weak self] url, root, fromSidebar in
+            self?.open(url, preferredRoot: root, presentation: fromSidebar ? .sidebarRecent : .singleFile)
+        }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -63,11 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     if e["file"] != nil { missingFolders.insert(directory); continue }
                     if workspace(at: directory) != nil { continue }
                 }
-                makeWindow(root: directory, restoring: file, singleFile: singleFile, showFolder: showFolder)
+                makeWindow(root: directory, restoring: file, presentation: singleFile ? .singleFile : .navigation, showFolder: showFolder)
             } else if let p = e["path"], fm.fileExists(atPath: p) {
                 let u = URL(fileURLWithPath: p)
                 makeWindow(root: u.hasDirectoryPath ? u : u.deletingLastPathComponent(), restoring: u.hasDirectoryPath ? nil : u,
-                           singleFile: !u.hasDirectoryPath, showFolder: u.hasDirectoryPath)
+                           presentation: u.hasDirectoryPath ? .navigation : .singleFile, showFolder: u.hasDirectoryPath)
             }
         }
         // 同一文件夹有其他标签页存活时，丢失的文件不应额外恢复成一个空窗口。
@@ -130,8 +141,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         p.message = "选择 Markdown 文件或文件夹"; p.prompt = "打开"; p.allowedContentTypes = MarkdownFiles.contentTypes
         p.begin { [weak self, weak p] r in if r == .OK, let p { self?.openSelection(p.urls) } }
     }
-
-    enum OpenPresentation { case singleFile, batch, navigation }
 
     private func openSelection(_ urls: [URL]) {
         for url in urls { open(url, presentation: urls.count == 1 ? .singleFile : .batch) }
@@ -205,10 +214,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
             // 有文档的标签只复用同一份文件，空文件夹窗口可以接收首份文档。
             let reusable = existing ?? siblings.first { $0.docView.fileURL == nil }
-            let singleFile = presentation == .singleFile || (source?.isSingleFile == true && source?.isSidebarCollapsed == true)
-            let target = reusable ?? makeWindow(root: root, singleFile: singleFile)
-            target.activate(expandSidebar: source?.isSidebarCollapsed == false)
-            target.displayFile(existing?.docView.fileURL ?? url, fragment: fragment, singleFile: singleFile) { opened in
+            let followSingleFile = presentation == .navigation && source?.isSingleFile == true && source?.isSidebarCollapsed == true
+            let layout: OpenPresentation = followSingleFile ? .singleFile : presentation
+            let target = reusable ?? makeWindow(root: root, presentation: layout)
+            target.activate(expandSidebar: layout == .sidebarRecent || source?.isSidebarCollapsed == false)
+            target.displayFile(existing?.docView.fileURL ?? url, fragment: fragment, presentation: layout) { opened in
                 if presentation == .batch { opened.showFileList() }
                 if !opened.isDraft { self.recentItems.note(url, isDirectory: false, workspaceRoot: opened.workspace.root) }
                 then?(opened)
@@ -225,10 +235,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @discardableResult
-    private func makeWindow(root: URL, restoring file: URL? = nil, singleFile: Bool = false, showFolder: Bool = false) -> WorkspaceWindowController {
+    private func makeWindow(root: URL, restoring file: URL? = nil, presentation: OpenPresentation = .navigation, showFolder: Bool = false) -> WorkspaceWindowController {
         let workspace = workspace(at: root) ?? Workspace(root: root)
         if showFolder { workspace.showsFolder = true }
-        let c = WorkspaceWindowController(workspace: workspace, initialFile: file, drafts: drafts, recentItems: recentItems, singleFile: singleFile)
+        let c = WorkspaceWindowController(workspace: workspace, initialFile: file, drafts: drafts, recentItems: recentItems, presentation: presentation)
         add(c)
         return c
     }
