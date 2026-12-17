@@ -4,6 +4,7 @@ import AppKit
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     private let outline = NSOutlineView(), scroll = NSScrollView(), emptyLabel = makeLabel(size: 12, color: .secondaryLabelColor), newButton = NSButton()
     private var root: FileNode?, expanded: Set<URL> = [], selected: URL?, reloading = false, modified: [String: Date] = [:], clock: Timer?
+    private var newButtonHover: IconHover?
     var onSelect: ((URL) -> Void)?, onNew: (() -> Void)?
 
     override func loadView() {
@@ -15,7 +16,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.documentView = outline; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = true; scroll.contentInsets.bottom = 56; view.addSubview(scroll); scroll.pin(to: view)
 
-        newButton.title = "新建"; newButton.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
+        newButton.title = "新建"; newButton.image = ToolbarIcon.sidebarDraft.image
+        newButtonHover = IconHover(newButton, icons: [.sidebarDraft])
         newButton.imagePosition = .imageLeading; newButton.imageHugsTitle = true; newButton.bezelStyle = .glass; newButton.controlSize = .large
         newButton.toolTip = "新建草稿（⌘N）"; newButton.target = self; newButton.action = #selector(newTapped)
         newButton.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(newButton)

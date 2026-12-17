@@ -6,6 +6,7 @@ final class AboutWindowController: NSWindowController, NSWindowDelegate {
     static let credits: [(name: String, url: String)] = [
         ("markdown-it", "https://github.com/markdown-it/markdown-it"), ("KaTeX", "https://katex.org"),
         ("Mermaid", "https://mermaid.js.org"), ("highlight.js", "https://highlightjs.org"), ("Sparkle", "https://sparkle-project.org"),
+        ("Kubai Icons", "https://icons.kubai.design/"),
     ]
     private let updater: Updater, bundle: Bundle
     let versionLabel = makeLabel(size: 12, color: .secondaryLabelColor), statusLabel = makeLabel(size: 11, color: .tertiaryLabelColor)
@@ -57,6 +58,7 @@ final class AboutWindowController: NSWindowController, NSWindowDelegate {
         }
         out.append(NSAttributedString(string: " 等开源项目", attributes: base))
         let credits = NSTextField(labelWithAttributedString: out); credits.isSelectable = true; credits.allowsEditingTextAttributes = true; credits.alignment = .center; credits.maximumNumberOfLines = 0; credits.preferredMaxLayoutWidth = 300
+        credits.lineBreakMode = .byWordWrapping
 
         let sep: () -> NSView = { let b = NSBox(); b.boxType = .separator; b.widthAnchor.constraint(equalToConstant: 260).isActive = true; return b }
         let stack = makeStack([header, sep(), updates, sep(), credits], .vertical, alignment: .centerX, spacing: 18, insets: NSEdgeInsets(top: 40, left: 30, bottom: 24, right: 30))

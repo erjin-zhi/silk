@@ -243,9 +243,10 @@ private func contentType(for file: URL) -> String {
 }
 
 enum Resources {
-    static let previewDirectory: URL? = {
-        if let url = Bundle.main.url(forResource: "Preview", withExtension: nil) { return url.standardizedFileURL }
-        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources/Preview")
+    static let previewDirectory = directory("Preview")
+    static func directory(_ name: String) -> URL? {
+        if let url = Bundle.main.url(forResource: name, withExtension: nil) { return url.standardizedFileURL }
+        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources").appending(path: name)
         return FileManager.default.fileExists(atPath: src.path) ? src.standardizedFileURL : nil
-    }()
+    }
 }

@@ -5,6 +5,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     let workspace: Workspace, isDraft: Bool, docView = DocumentViewController()
     private let splitController = NSSplitViewController(), sidebar = SidebarViewController(), recentItems: RecentItems?, drafts: DraftStore
     private var modeGroup: NSToolbarItemGroup?, scanned = false, closeWithoutAsking = false
+    private var toolbarHovers: [IconHover] = []
     private lazy var quickOpenPanel = QuickOpenPanel()
     private(set) lazy var searchPanel = FolderSearchPanel()
     private(set) var rewritePanel: NSPanel?
@@ -39,6 +40,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
         let toolbar = NSToolbar(identifier: "SilkToolbar"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
         toolbar.centeredItemIdentifiers = [Self.modeItem]; window.toolbar = toolbar; window.delegate = self
+        toolbar.items.first { $0.itemIdentifier == .toggleSidebar }?.image = ToolbarIcon.sidebar.image
         if !window.setFrameUsingName(Self.frameAutosaveName) { Self.centerOnScreen(window) }; window.setFrameAutosaveName(Self.frameAutosaveName)
 
         sidebar.onSelect = { [weak self] in self?.openFile($0) }; sidebar.onNew = { [weak self] in if let self { self.onNewDraft?(self) } }
@@ -258,7 +260,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         if let decided { return decided }; decided = false; return false
     }
     func windowWillClose(_ n: Notification) { rewritePanel?.close(); if isDraft, draftIsEmpty, let d = docView.fileURL { drafts.delete(d) } else if !closeWithoutAsking { docView.saveIfNeeded() }; workspace.stop(); onClose?() }
-    func windowDidResignKey(_ n: Notification) { docView.saveIfNeeded() }
+    func windowDidResignKey(_ n: Notification) { toolbarHovers.forEach { $0.stop() }; docView.saveIfNeeded() }
+    func windowDidBecomeKey(_ n: Notification) { installToolbarHovers() }
+    func windowDidEndLiveResize(_ n: Notification) { installToolbarHovers() }
+    func windowDidEnterFullScreen(_ n: Notification) { installToolbarHovers() }
+    func windowDidExitFullScreen(_ n: Notification) { installToolbarHovers() }
+    private func installToolbarHovers() {
+        if let window { toolbarHovers = IconHover.install(in: window, keeping: toolbarHovers) }
+    }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.modeItem, .flexibleSpace, Self.recentItem, Self.quickOpenItem, Self.newDraftItem]
@@ -268,16 +277,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
         case Self.modeItem:
-            let g = NSToolbarItemGroup(itemIdentifier: id, images: ["book", "rectangle.split.2x1", "chevron.left.forwardslash.chevron.right"].map { sfSymbol($0)! },
+            let g = NSToolbarItemGroup(itemIdentifier: id, images: [ToolbarIcon.read, .split, .source].map(\.image),
                                        selectionMode: .selectOne, labels: ["阅读", "对照", "源码"], target: self, action: #selector(modeChanged(_:)))
             g.label = "模式"; for (i, tip) in ["阅读（⌃⌘1）", "对照（⌃⌘2）", "源码（⌃⌘3）"].enumerated() { g.subitems[i].toolTip = tip }
             modeGroup = g; updateModeControl(docView.mode); return g
         case Self.recentItem:
             let i = NSMenuToolbarItem(itemIdentifier: id); if let recentItems { i.menu = recentItems.makeMenu() } else { i.isEnabled = false }
-            i.image = sfSymbol("clock.arrow.circlepath", "最近打开"); i.label = "最近打开"; i.toolTip = "最近打开的文件夹和文件"; return i
+            i.image = ToolbarIcon.recent.image; i.label = "最近打开"; i.toolTip = "最近打开的文件夹和文件"; return i
         case Self.quickOpenItem, Self.newDraftItem:
             let q = id == Self.quickOpenItem, i = NSToolbarItem(itemIdentifier: id)
-            i.image = sfSymbol(q ? "magnifyingglass" : "square.and.pencil", q ? "快速打开" : "新建草稿")
+            i.image = (q ? ToolbarIcon.search : .newDraft).image
             i.label = q ? "快速打开" : "新建"; i.toolTip = q ? "快速打开（⇧⌘O）" : "新建草稿（⌘N）"
             i.target = q ? self : NSApp.delegate; i.action = q ? #selector(quickOpen(_:)) : #selector(AppDelegate.newDraft(_:)); return i
         default: return nil
