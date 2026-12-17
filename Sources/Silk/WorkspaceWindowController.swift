@@ -93,7 +93,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     func setOpenDocuments(_ documents: [SidebarViewController.OpenDocument]) {
-        sidebar.setOpenDocuments(documents, current: docView.fileURL == nil ? nil : ObjectIdentifier(self), showFolder: workspace.showsFolder)
+        let current = docView.fileURL == nil ? nil : ObjectIdentifier(self)
+        if isDraft { window?.tab.toolTip = documents.first { $0.id == current }?.title }
+        sidebar.setOpenDocuments(documents, current: current, showFolder: workspace.showsFolder)
         if workspace.showsFolder && workspace.hasScanned { sidebar.setTree(workspace.tree, scanned: true) }
     }
 
@@ -166,6 +168,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             window.title = f.lastPathComponent; let dir = f.deletingLastPathComponent(), rootName = workspace.root.lastPathComponent
             window.subtitle = workspace.contains(dir) ? "\(rootName)/\(workspace.relativePath(of: dir))" : rootName; window.representedURL = f
         } else { window.title = workspace.root.lastPathComponent; window.subtitle = ""; window.representedURL = workspace.root }
+        if let url = window.representedURL {
+            let directory = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            window.tab.toolTip = "\(window.title)\n\(directory)"
+        }
     }
 
     private func openLink(_ url: URL, wiki: String?) {

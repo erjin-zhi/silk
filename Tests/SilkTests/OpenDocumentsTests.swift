@@ -4,6 +4,34 @@ import Testing
 
 @MainActor
 @Suite struct OpenDocumentsTests {
+    @Test func 标签悬停显示完整文件名和所在目录() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let name = "项目阶段性验收报告（含修订记录）最终版 2.md"
+        let a = env.dir.write("项目一/\(name)", "A"), b = env.dir.write("项目二/\(name)", "B")
+        app.open(a.deletingLastPathComponent())
+        let folder = try #require(app.windows.first)
+        folder.openFile(a)
+        app.open(b)
+
+        for file in [a, b] {
+            let window = try #require(app.windowDisplaying(file)?.window)
+            let directory = (file.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            #expect(window.tab.toolTip == "\(name)\n\(directory)")
+        }
+    }
+
+    @Test func 标签悬停显示侧栏的草稿名并跟随编号变化() throws {
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        app.newDraft(nil)
+        app.newDraft(nil)
+        let second = try #require(app.windows.last?.window)
+        #expect(second.tab.toolTip == "未命名草稿 2")
+        app.windows.first?.window?.close()
+        #expect(second.tab.toolTip == "未命名草稿")
+    }
+
     @Test func 同目录逐个打开后可来回切换_保留各自的模式和选区() throws {
         let env = DraftAndLaunchTests.Env(), app = env.app()
         defer { app.windows.forEach { $0.window?.close() } }
