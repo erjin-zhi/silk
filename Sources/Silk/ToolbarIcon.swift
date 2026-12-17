@@ -4,7 +4,7 @@ import AppKit
 /// 所有窗口共用模板图，颜色、禁用状态和深浅外观都交给 AppKit。
 @MainActor
 enum ToolbarIcon: CaseIterable {
-    case sidebar, read, split, source, recent, search, newDraft, sidebarDraft
+    case sidebar, read, split, source, editHistory, search, newDraft, sidebarDraft
 
     private var asset: (name: String, symbol: String, label: String) {
         switch self {
@@ -12,7 +12,7 @@ enum ToolbarIcon: CaseIterable {
         case .read: ("book-open", "book", "阅读")
         case .split: ("columns-2", "rectangle.split.2x1", "对照")
         case .source: ("code", "chevron.left.forwardslash.chevron.right", "源码")
-        case .recent: ("history", "clock.arrow.circlepath", "最近打开")
+        case .editHistory: ("history", "clock.arrow.circlepath", "编辑历史")
         case .search: ("search", "magnifyingglass", "快速打开")
         case .newDraft, .sidebarDraft: ("square-pen", "square.and.pencil", "新建草稿")
         }
@@ -84,7 +84,7 @@ final class IconHover: NSResponder {
             if let previous = existing.first(where: { $0.control === view }) {
                 result.append(previous)
             } else if let button = view as? NSButton,
-                      let icon = [ToolbarIcon.sidebar, .recent, .search, .newDraft].first(where: { $0.image === button.image }) {
+                      let icon = [ToolbarIcon.sidebar, .editHistory, .search, .newDraft].first(where: { $0.image === button.image }) {
                 result.append(IconHover(button, icons: [icon]))
             } else if let picker = view as? NSSegmentedControl, picker.segmentCount == 3,
                       picker.image(forSegment: 0) === ToolbarIcon.read.image || picker.image(forSegment: 0) === ToolbarIcon.read.frames[0] {

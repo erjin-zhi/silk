@@ -210,7 +210,7 @@ import UniformTypeIdentifiers
     @Test func openingTheDiffDoesNotOverwriteTheDisk() throws {
         let dir = TempDir()
         let file = dir.write("a.md", "原文")
-        let controller = WorkspaceWindowController(root: dir.url, initialFile: file)
+        let controller = WorkspaceWindowController(root: dir.url, initialFile: file, drafts: DraftStore(directory: dir.url.appending(path: "Drafts")))
         defer { controller.window?.close() }
         let textView = try #require(controller.docView.view.firstSubview(of: EditorView.self)).textView
         let end = NSRange(location: (textView.string as NSString).length, length: 0)
@@ -244,7 +244,7 @@ import UniformTypeIdentifiers
         let dir = TempDir()
         let a = dir.write("a.md", "原文")
         let b = dir.write("b.md", "另一份")
-        let controller = WorkspaceWindowController(root: dir.url, initialFile: a)
+        let controller = WorkspaceWindowController(root: dir.url, initialFile: a, drafts: DraftStore(directory: dir.url.appending(path: "Drafts")))
         defer { controller.window?.close() }
         let textView = try #require(controller.docView.view.firstSubview(of: EditorView.self)).textView
         let end = NSRange(location: (textView.string as NSString).length, length: 0)

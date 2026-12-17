@@ -24,7 +24,7 @@ import Testing
         #expect(license.contains("The above copyright notice and this permission notice"))
     }
 
-    @Test func 工具栏悬停不改变模式和最近菜单() async throws {
+    @Test func 工具栏悬停不改变模式和编辑历史菜单() async throws {
         let env = DraftAndLaunchTests.Env(), app = env.app()
         let file = env.dir.write("notes/hello.md", "# Silk")
         app.open(file)
@@ -35,8 +35,8 @@ import Testing
         controller.docView.setMode(.split, remember: false)
         let toolbar = try #require(window.toolbar)
         let group = try #require(toolbar.items.compactMap { $0 as? NSToolbarItemGroup }.first)
-        let recent = try #require(toolbar.items.compactMap { $0 as? NSMenuToolbarItem }.first)
-        let selection = group.selectedIndex, menu = recent.menu
+        let history = try #require(toolbar.items.compactMap { $0 as? NSMenuToolbarItem }.first)
+        let selection = group.selectedIndex, menu = history.menu
         func trackers(in view: NSView) -> [IconHover] {
             view.trackingAreas.compactMap { $0.owner as? IconHover } + view.subviews.flatMap { trackers(in: $0) }
         }
@@ -49,7 +49,7 @@ import Testing
         let segments = try #require(picker.control as? NSSegmentedControl)
         #expect(selection == 1)
         #expect(segments.image(forSegment: 1) === ToolbarIcon.split.frames[0])
-        let clock = try #require(bindings.first { ($0.control as? NSButton)?.image === ToolbarIcon.recent.image })
+        let clock = try #require(bindings.first { ($0.control as? NSButton)?.image === ToolbarIcon.editHistory.image })
         let button = try #require(clock.control as? NSButton)
         func point(_ n: Int) -> NSPoint {
             let column = segments.userInterfaceLayoutDirection == .rightToLeft ? 2 - n : n
@@ -62,15 +62,17 @@ import Testing
         #expect(segments.image(forSegment: 0) === ToolbarIcon.read.image)
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         #expect((segments.image(forSegment: 2) === ToolbarIcon.source.image) == reduced)
-        #expect((button.image === ToolbarIcon.recent.image) == reduced)
+        #expect((button.image === ToolbarIcon.editHistory.image) == reduced)
         picker.update(at: point(2), reduceMotion: true)
         clock.stop()
         try await Task.sleep(for: .milliseconds(45))
         #expect(segments.image(forSegment: 2) === ToolbarIcon.source.image)
-        #expect(button.image === ToolbarIcon.recent.image)
+        #expect(button.image === ToolbarIcon.editHistory.image)
         #expect(group.selectedIndex == selection)
-        #expect(menu === recent.menu)
+        #expect(menu === history.menu)
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items.contains { ($0.representedObject as? URL)?.path == file.path })
+        #expect(history.label == "编辑历史")
+        #expect(menu.items.contains { $0.title == "暂无可恢复的版本" })
+        #expect(!menu.items.contains { $0.representedObject is URL })
     }
 }

@@ -3,8 +3,15 @@ import AppKit
 @MainActor
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     private let outline = NSOutlineView(), scroll = NSScrollView(), emptyLabel = makeLabel(size: 12, color: .secondaryLabelColor), newButton = NSButton()
+    private let recentButton = NSPopUpButton(title: "最近打开", pullDownMenu: NSMenu())
     private var root: FileNode?, expanded: Set<URL> = [], selected: URL?, reloading = false, modified: [String: Date] = [:], clock: Timer?
     private var newButtonHover: IconHover?
+    var recentItems: RecentItems? {
+        didSet {
+            recentButton.menu = recentItems?.makeMenu()
+            recentButton.isEnabled = recentItems != nil
+        }
+    }
     var onSelect: ((URL) -> Void)?, onNew: (() -> Void)?
 
     override func loadView() {
@@ -16,6 +23,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.documentView = outline; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = true; scroll.contentInsets.bottom = 56; view.addSubview(scroll); scroll.pin(to: view)
 
+        recentButton.bezelStyle = .glass; recentButton.controlSize = .large; recentButton.preferredEdge = .maxY
+        recentButton.toolTip = "最近打开的文件夹和文件"; recentButton.isEnabled = recentItems != nil
+        recentButton.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(recentButton)
+
         newButton.title = "新建"; newButton.image = ToolbarIcon.sidebarDraft.image
         newButtonHover = IconHover(newButton, icons: [.sidebarDraft])
         newButton.imagePosition = .imageLeading; newButton.imageHugsTitle = true; newButton.bezelStyle = .glass; newButton.controlSize = .large
@@ -25,9 +36,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         emptyLabel.alignment = .center; emptyLabel.isHidden = true; view.addSubview(emptyLabel); emptyLabel.center(in: view)
         NSLayoutConstraint.activate([
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+            recentButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14), recentButton.centerYAnchor.constraint(equalTo: newButton.centerYAnchor),
+            recentButton.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -8),
             newButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14), newButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
         ])
         clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshVisibleDates() } }
+    }
+
+    override func viewWillLayout() {
+        super.viewWillLayout()
+        // 侧栏最窄只有 180 pt，优先保留“最近打开”的完整标题。
+        let position: NSControl.ImagePosition = view.bounds.width < 220 ? .imageOnly : .imageLeading
+        if newButton.imagePosition != position { newButton.imagePosition = position }
     }
 
     @objc private func newTapped() { onNew?() }

@@ -2,7 +2,9 @@ import AppKit
 
 @MainActor
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
-    let workspace: Workspace, isDraft: Bool, docView = DocumentViewController()
+    let workspace: Workspace, isDraft: Bool, docView: DocumentViewController
+    private(set) var isSingleFile: Bool
+    var isSidebarCollapsed: Bool { splitController.splitViewItems[0].isCollapsed }
     private let splitController = NSSplitViewController(), sidebar = SidebarViewController(), recentItems: RecentItems?, drafts: DraftStore
     private var modeGroup: NSToolbarItemGroup?, scanned = false, closeWithoutAsking = false
     private var toolbarHovers: [IconHover] = []
@@ -17,7 +19,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     lazy var chooseExportLocation: (String, @escaping (URL) -> Void) -> Void = { [weak self] e, d in self?.showExportPanel(extension: e, d) }
 
     static let frameAutosaveName = "SilkWindow"
-    private static let modeItem = NSToolbarItem.Identifier("mode"), recentItem = NSToolbarItem.Identifier("recent"), quickOpenItem = NSToolbarItem.Identifier("quickOpen"), newDraftItem = NSToolbarItem.Identifier("newDraft")
+    private static let modeItem = NSToolbarItem.Identifier("mode"), historyItem = NSToolbarItem.Identifier("editHistory"), quickOpenItem = NSToolbarItem.Identifier("quickOpen"), newDraftItem = NSToolbarItem.Identifier("newDraft")
 
     static func centerOnScreen(_ window: NSWindow) {
         guard let area = (window.screen ?? NSScreen.main)?.visibleFrame else { window.center(); return }
@@ -25,18 +27,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         f.origin = NSPoint(x: (area.midX - f.width / 2).rounded(), y: (area.midY - f.height / 2).rounded()); window.setFrame(f, display: false)
     }
 
-    init(root: URL, initialFile: URL?, draft: Bool = false, drafts: DraftStore = .standard, recentItems: RecentItems? = nil) {
+    init(root: URL, initialFile: URL?, draft: Bool = false, drafts: DraftStore = .standard, recentItems: RecentItems? = nil, singleFile: Bool = false) {
         workspace = Workspace(root: root); self.recentItems = recentItems; self.isDraft = draft; self.drafts = drafts
+        isSingleFile = singleFile
+        let historyRoot = draft ? root.appending(path: ".history") : drafts.historyRoot
+        docView = DocumentViewController(singleFile: singleFile, historyRoot: historyRoot)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.minSize = NSSize(width: 560, height: 360); window.toolbarStyle = .unified; window.titleVisibility = .visible; window.tabbingMode = .preferred; window.isReleasedWhenClosed = false
         super.init(window: window)
 
+        sidebar.recentItems = recentItems
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar); sidebarItem.minimumThickness = 180; sidebarItem.maximumThickness = 420; sidebarItem.canCollapse = true
         let contentItem = NSSplitViewItem(viewController: docView); contentItem.minimumThickness = 360
         splitController.addSplitViewItem(sidebarItem); splitController.addSplitViewItem(contentItem)
         let hasSaved = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames SilkSidebar") != nil
-        splitController.splitView.autosaveName = "SilkSidebar"; window.contentViewController = splitController; window.setContentSize(NSSize(width: 1180, height: 780))
-        if !hasSaved { splitController.splitView.setPosition(250, ofDividerAt: 0) }
+        // 单文件的临时收起状态不能写进文件夹窗口共用的布局。
+        if !singleFile { splitController.splitView.autosaveName = "SilkSidebar" }
+        window.contentViewController = splitController; window.setContentSize(NSSize(width: 1180, height: 780))
+        if singleFile || !hasSaved { splitController.splitView.setPosition(250, ofDividerAt: 0) }
+        if singleFile { sidebarItem.isCollapsed = true }
 
         let toolbar = NSToolbar(identifier: "SilkToolbar"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
         toolbar.centeredItemIdentifiers = [Self.modeItem]; window.toolbar = toolbar; window.delegate = self
@@ -50,27 +59,48 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         docView.onAIButton = { [weak self] in $0 ? self?.docView.rewriteFromPreviewButton() : self?.presentRewrite() }
         workspace.onTreeChange = { [weak self] in self?.treeDidChange() }; workspace.onFilesChange = { [weak self] p in self?.docView.filesDidChange(p); self?.sidebar.filesDidChange(p) }
         workspace.start(); updateTitle()
-        if let initialFile { openFile(initialFile, recordRecent: false) }
+        if let initialFile { openFile(initialFile, recordRecent: false, singleFile: singleFile) }
         if draft { docView.autosaveWhileTyping = true; if docView.mode == .read { docView.setMode(.split, remember: false) } }
         DebugHooks.log("窗口已创建")
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func openFile(_ url: URL, fragment: String? = nil, recordRecent: Bool = true, then: (() -> Void)? = nil) {
-        docView.open(url, fragment: fragment) { [weak self] opened in
+    func openFile(_ url: URL, fragment: String? = nil, recordRecent: Bool = true, singleFile: Bool? = nil, then: (() -> Void)? = nil) {
+        let singleFile = singleFile ?? (isSingleFile && isSidebarCollapsed)
+        let switching = docView.fileURL?.path != url.path
+        docView.open(url, fragment: fragment, singleFile: singleFile) { [weak self] opened in
             guard let self else { return }
-            guard opened else { if let cur = self.docView.fileURL { self.sidebar.select(cur) }; return }
+            guard opened else {
+                if let cur = self.docView.fileURL { self.sidebar.select(cur) }
+                else if self.isSingleFile { self.docView.showPlaceholder("无法读取「\(url.lastPathComponent)」，请检查文件和读取权限。") }
+                return
+            }
+            if switching {
+                self.isSingleFile = singleFile
+                if singleFile {
+                    self.splitController.splitView.autosaveName = nil
+                    self.splitController.splitViewItems[0].isCollapsed = true
+                } else if self.splitController.splitView.autosaveName == nil {
+                    self.splitController.splitView.autosaveName = "SilkSidebar"
+                }
+            }
             self.sidebar.select(url); self.updateTitle()
             if recordRecent && !self.isDraft { self.recentItems?.note(url, isDirectory: false, workspaceRoot: self.workspace.root) }
             self.quickOpenPanel.noteOpened(url); self.onStateChange?(); then?()
         }
+    }
+    func showFolder() {
+        if isSingleFile { isSingleFile = false; docView.useFolderMode() }
+        splitController.splitView.autosaveName = "SilkSidebar"
+        splitController.splitViewItems[0].isCollapsed = false
+        onStateChange?()
     }
     func confirmClosing(_ proceed: @escaping (Bool) -> Void) { if docView.isComparing && docView.isDirty { NSSound.beep(); window?.makeKeyAndOrderFront(nil); return proceed(false) }; docView.confirmLeaving(proceed) }
     func saveIfNeeded() { docView.saveIfNeeded() }
 
     private func treeDidChange() {
         let first = !scanned; scanned = true; sidebar.setTree(workspace.tree, scanned: true)
-        if first, docView.fileURL == nil { if let f = workspace.defaultFile { openFile(f, recordRecent: false) } else { docView.showPlaceholder("这个文件夹里还没有 Markdown 文件。") } }
+        if first, !isSingleFile, docView.fileURL == nil { if let f = workspace.defaultFile { openFile(f, recordRecent: false) } else { docView.showPlaceholder("这个文件夹里还没有 Markdown 文件。") } }
         if let f = docView.fileURL { sidebar.select(f) }
     }
 
@@ -98,20 +128,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let ws = NSWorkspace.shared
         switch ConfigStore.shared.config.link.destination(for: target, directory: isDir.boolValue) {
         case .finder: ws.activateFileViewerSelecting([target])
-        case .silk: if workspace.contains(target) { openFile(target, fragment: fragment) } else { (NSApp.delegate as? AppDelegate)?.open(target, fragment: fragment) }
+        case .silk: if workspace.contains(target) { openFile(target, fragment: fragment) } else { (NSApp.delegate as? AppDelegate)?.open(target, fragment: fragment, presentation: .navigation) }
         case .browser(let app): ws.open([target], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
         case .system: ws.open(target)
         }
     }
 
     @objc func saveDocument(_ sender: Any?) { if isDraft { saveDraftAs() } else { docView.saveIfNeeded() } }
-    var draftIsEmpty: Bool { docView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var draftIsEmpty: Bool {
+        docView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && docView.history?.hasVersions != true
+    }
 
     func saveDraftAs(completion: ((Bool) -> Void)? = nil) {
         guard isDraft else { return completion?(false) ?? () }; docView.saveIfNeeded(); let text = docView.text
         chooseSaveLocation(DraftStore.suggestedName(for: text)) { [weak self] url in
             guard let self, let url else { return completion?(false) ?? () }
-            do { try Data(text.utf8).write(to: url, options: .atomic) } catch { self.showError(error); return completion?(false) ?? () }
+            do {
+                try Data(text.utf8).write(to: url, options: .atomic)
+                try self.docView.history?.copyVersions(to: url, root: self.drafts.historyRoot)
+            } catch { self.showError(error); return completion?(false) ?? () }
             if let d = self.docView.fileURL { self.drafts.delete(d) }; self.closeWithoutAsking = true; self.window?.close(); self.onDraftSaved?(url); completion?(true)
         }
     }
@@ -273,7 +308,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.modeItem, .flexibleSpace, Self.recentItem, Self.quickOpenItem, Self.newDraftItem]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.modeItem, .flexibleSpace, Self.historyItem, Self.quickOpenItem, Self.newDraftItem]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
 
@@ -284,15 +319,64 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                                        selectionMode: .selectOne, labels: ["阅读", "对照", "源码"], target: self, action: #selector(modeChanged(_:)))
             g.label = "模式"; for (i, tip) in ["阅读（⌃⌘1）", "对照（⌃⌘2）", "源码（⌃⌘3）"].enumerated() { g.subitems[i].toolTip = tip }
             modeGroup = g; updateModeControl(docView.mode); return g
-        case Self.recentItem:
-            let i = NSMenuToolbarItem(itemIdentifier: id); if let recentItems { i.menu = recentItems.makeMenu() } else { i.isEnabled = false }
-            i.image = ToolbarIcon.recent.image; i.label = "最近打开"; i.toolTip = "最近打开的文件夹和文件"; return i
+        case Self.historyItem:
+            let i = NSMenuToolbarItem(itemIdentifier: id)
+            i.menu = NSMenu(title: "编辑历史"); i.menu.delegate = self; menuNeedsUpdate(i.menu)
+            i.image = ToolbarIcon.editHistory.image; i.label = "编辑历史"; i.toolTip = "查看和恢复当前文档的编辑历史"; return i
         case Self.quickOpenItem, Self.newDraftItem:
             let q = id == Self.quickOpenItem, i = NSToolbarItem(itemIdentifier: id)
             i.image = (q ? ToolbarIcon.search : .newDraft).image
             i.label = q ? "快速打开" : "新建"; i.toolTip = q ? "快速打开（⇧⌘O）" : "新建草稿（⌘N）"
             i.target = q ? self : NSApp.delegate; i.action = q ? #selector(quickOpen(_:)) : #selector(AppDelegate.newDraft(_:)); return i
         default: return nil
+        }
+    }
+}
+
+extension WorkspaceWindowController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").isHidden = true
+        menu.addItem(.sectionHeader(title: "编辑历史"))
+        func message(_ text: String) { menu.addItem(withTitle: text, action: nil, keyEquivalent: "").isEnabled = false }
+        guard let history = docView.history else { return message("尚未打开文档") }
+        guard docView.canBrowseHistory else { return message("请先完成当前操作") }
+        docView.checkpoint()
+        do {
+            let versions = try history.available()
+            if history.lastError != nil { message("未能记录最新修改") }
+            if versions.isEmpty { return message("暂无可恢复的版本") }
+            for version in versions {
+                let item = menu.addItem(withTitle: version.label, action: #selector(previewVersion(_:)), keyEquivalent: "")
+                item.subtitle = "\(version.kind.title) · \(ByteCountFormatter.string(fromByteCount: Int64(version.bytes), countStyle: .file))"
+                item.representedObject = version; item.target = self
+            }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "清空此文档的编辑历史…", action: #selector(clearHistory), keyEquivalent: "").target = self
+        } catch { message("无法读取编辑历史") }
+    }
+
+    @objc private func previewVersion(_ sender: NSMenuItem) {
+        guard let version = sender.representedObject as? EditHistory.Version, let history = docView.history,
+              let file = docView.fileURL, docView.canBrowseHistory, let controller = window?.contentViewController else { return }
+        do {
+            let historical = try history.read(version), current = docView.text
+            docView.beginComparing()
+            controller.presentAsSheet(DiffSheet(fileName: file.lastPathComponent, historical: historical, versionLabel: version.label,
+                                                current: current, base: file.deletingLastPathComponent()) { [weak self] restore in
+                do { try self?.docView.finishHistoryPreview(restore: restore ? historical : nil, previewed: current) }
+                catch { self?.showError(error) }
+            })
+        } catch { showError(error) }
+    }
+
+    @objc private func clearHistory() {
+        guard let history = docView.history, docView.canBrowseHistory, let window else { return }
+        let alert = makeAlert("清空此文档的编辑历史？", info: "所有历史版本将被永久删除，当前内容不变。", buttons: ["取消", "清空历史"])
+        alert.buttons.last?.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertSecondButtonReturn, self?.docView.history === history else { return }
+            do { try history.clear() } catch { self?.showError(error) }
         }
     }
 }

@@ -24,6 +24,9 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     private(set) lazy var previewAIButton = SelectionAIButton(target: self, action: #selector(aiButtonTapped(_:)))
     private var editorItem: NSSplitViewItem!, previewItem: NSSplitViewItem!, session: DocumentSession?, comparing: DocumentSession?
     private var printRenderer: PrintRenderer?, rewriting: RewriteTarget?, autosaveWork: DispatchWorkItem?
+    private let historyRoot: URL?
+    private var historyTask: Task<Void, Never>?
+    private(set) var history: EditHistory?
     private var previewSelection: SelectionRects?, previewTopLine: Double = 0, positions: [URL: Double] = [:], editorDrivingUntil: TimeInterval = 0, applyingRewrite = false, bannerState = BannerState.hidden
 
     var fileURL: URL? { session?.url }
@@ -47,10 +50,14 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     private static let modeKey = "viewMode", unresolvedSelectionMsg = "无法准确定位选区，未发送内容。请在源码中选中文字后再试。"
     static let editorFontSizeRange: ClosedRange<CGFloat> = 11...28
-    private static func openingMode(in store: ConfigStore) -> ViewMode { ViewMode(rawValue: store.config.mode) ?? ViewMode(rawValue: store.defaults.string(forKey: modeKey) ?? "") ?? .split }
+    private static func openingMode(in store: ConfigStore, singleFile: Bool) -> ViewMode {
+        if let fixed = ViewMode(rawValue: store.config.mode) { return fixed }
+        return singleFile ? .read : ViewMode(rawValue: store.defaults.string(forKey: modeKey) ?? "") ?? .split
+    }
 
-    init(store: ConfigStore = .shared) {
-        self.store = store; mode = Self.openingMode(in: store); zoom = DisplayAdjustment.zoom.current(in: store); editorFontSize = DisplayAdjustment.editorFontSize.current(in: store)
+    init(store: ConfigStore = .shared, singleFile: Bool = false, historyRoot: URL? = nil) {
+        self.historyRoot = historyRoot
+        self.store = store; mode = Self.openingMode(in: store, singleFile: singleFile); zoom = DisplayAdjustment.zoom.current(in: store); editorFontSize = DisplayAdjustment.editorFontSize.current(in: store)
         editor = EditorView(fontSize: editorFontSize * zoom, fontName: store.config.editorFont); super.init(nibName: nil, bundle: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(configChanged), name: .silkConfigDidChange, object: store)
     }
@@ -85,16 +92,18 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     override func viewDidLayout() { super.viewDidLayout(); let top = view.safeAreaInsets.top; if preview.webView.obscuredContentInsets.top != top { preview.webView.obscuredContentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0) } }
     override func viewDidAppear() { super.viewDidAppear(); if mode == .split { split.splitView.setPosition(split.splitView.bounds.width / 2, ofDividerAt: 0) } }
 
-    func open(_ url: URL, fragment: String? = nil, completion: ((Bool) -> Void)? = nil) {
+    func open(_ url: URL, fragment: String? = nil, singleFile: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if url.path == fileURL?.path { if let fragment { scrollToFragment(fragment) }; completion?(true); return }
         if isComparing || isRewriting { NSSound.beep(); view.window?.makeKeyAndOrderFront(nil); completion?(false); return }
-        confirmLeaving { [weak self] ok in guard let self, ok else { completion?(false); return }; let loaded = self.load(url, fragment: fragment); completion?(loaded) }
+        confirmLeaving { [weak self] ok in guard let self, ok else { completion?(false); return }; let loaded = self.load(url, fragment: fragment, singleFile: singleFile); completion?(loaded) }
     }
 
-    private func load(_ url: URL, fragment: String?) -> Bool {
+    private func load(_ url: URL, fragment: String?, singleFile: Bool) -> Bool {
         guard let session = try? DocumentSession(url: url) else { NSSound.beep(); return false }
         if let cur = fileURL { positions[cur] = previewTopLine }
-        setMode(Self.openingMode(in: store), remember: false); self.session = session; isDirty = false; hideBanner()
+        historyTask?.cancel()
+        history = historyRoot.map { EditHistory(file: url, root: $0, text: session.text) }
+        setMode(Self.openingMode(in: store, singleFile: singleFile), remember: false); self.session = session; isDirty = false; hideBanner()
         editor.textView.isEditable = true; editor.setText(session.text)
         let line = positions[url] ?? 0; previewTopLine = line; lastFragment = fragment
         preview.setDocument(session.text, base: url.deletingLastPathComponent(), line: line, hash: fragment)
@@ -102,7 +111,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     }
 
     func scrollToFragment(_ fragment: String) { lastFragment = fragment; preview.scrollToId(fragment) }
-    func showPlaceholder(_ message: String) { session = nil; isDirty = false; hideBanner(); editor.setText(""); editor.textView.isEditable = false; preview.setDocument("> " + message, base: FileManager.default.homeDirectoryForCurrentUser) }
+    func showPlaceholder(_ message: String) { session = nil; history = nil; historyTask?.cancel(); isDirty = false; hideBanner(); editor.setText(""); editor.textView.isEditable = false; preview.setDocument("> " + message, base: FileManager.default.homeDirectoryForCurrentUser) }
     func saveIfNeeded() { if isDirty, comparing == nil, let session { handle(session.save(editor.string)) } }
 
     func confirmLeaving(_ proceed: @escaping (Bool) -> Void) {
@@ -113,7 +122,7 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     private func handle(_ result: DocumentSession.SaveResult) {
         switch result {
-        case .saved, .unchanged: isDirty = false; hideBanner()
+        case .saved, .unchanged: checkpoint(.saved); isDirty = false; hideBanner()
         case .conflict(let c): showConflict(c)
         case .failed(let msg): banner.show(message: "存储失败：\(msg)", primary: "再试一次", secondary: nil); bannerState = .failed
         }
@@ -130,7 +139,9 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
                 let retry = if case .conflict = result { session.overwrite(with: self.editor.string) } else { session.save(self.editor.string) }
                 self.handle(retry); if retry.isDone { proceed(true) } else { self.askBeforeLeaving(retry, about: session, proceed) }
             case .discard:
-                let t = session.discardChanges(); if t != self.editor.string { self.editor.replaceKeepingPosition(with: t); self.preview.update(t) }
+                self.checkpoint()
+                let t = session.discardChanges(); if !t.utf8.elementsEqual(self.editor.string.utf8) { self.editor.replaceKeepingPosition(with: t); self.preview.update(t) }
+                self.checkpoint(.original)
                 self.isDirty = false; self.hideBanner(); proceed(true)
             case .cancel: proceed(false)
             }
@@ -153,8 +164,10 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     func filesDidChange(_ paths: Set<String>) {
         guard let session, let url = fileURL, MarkdownFiles.paths(paths, mention: url) else { return }
         switch session.diskDidChange(editorText: editor.string, isDirty: isDirty) {
-        case .none: if session.conflict == nil, bannerState == .conflict { hideBanner() }; if !isDirty || session.text == editor.string { isDirty = false }
-        case .reloaded(let t): editor.replaceKeepingPosition(with: t); isDirty = false; preview.update(t)
+        case .none:
+            if session.conflict == nil, bannerState == .conflict { hideBanner() }
+            if isDirty && session.text.utf8.elementsEqual(editor.string.utf8) { checkpoint(.saved); isDirty = false }
+        case .reloaded(let t): editor.replaceKeepingPosition(with: t); checkpoint(.original); isDirty = false; preview.update(t)
         case .conflict(let c): showConflict(c)
         }
     }
@@ -166,6 +179,8 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
     }
     private func hideBanner() { banner.isHidden = true; bannerState = .hidden }
     private func bannerPrimary() { guard let session else { return }; if bannerState == .conflict { handle(session.overwrite(with: editor.string)) } else if bannerState == .failed { handle(session.save(editor.string)) } }
+
+    func useFolderMode() { setMode(Self.openingMode(in: store, singleFile: false), remember: false) }
 
     func setMode(_ newMode: ViewMode, remember: Bool = true) {
         guard newMode != mode else { return }; let old = mode; mode = newMode
@@ -218,11 +233,41 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     func diskText() -> String? { fileURL.flatMap { try? TextFile.read($0).text } }
     func keepMyChanges() { if let session { handle(session.overwrite(with: editor.string)) } }
-    func loadDiskVersion(beep: Bool = true) { guard let session, let t = session.takeDiskVersion() else { if beep { NSSound.beep() }; return }; editor.replaceKeepingPosition(with: t); isDirty = false; hideBanner(); preview.update(t) }
+    func loadDiskVersion(beep: Bool = true) {
+        guard let session, let t = session.takeDiskVersion() else { if beep { NSSound.beep() }; return }
+        checkpoint(.edit); editor.replaceKeepingPosition(with: t); checkpoint(.original); isDirty = false; hideBanner(); preview.update(t)
+    }
     func beginComparing() { comparing = session }
     func finishComparing(_ choice: DiffSheet.Choice) {
         let compared = comparing; comparing = nil; guard let compared, compared === session else { if choice != .close { NSSound.beep() }; return }
         if choice == .keepMine { keepMyChanges() } else if choice == .loadDisk { loadDiskVersion() }
+    }
+
+    var canBrowseHistory: Bool { canEditDocument && history != nil && !editor.textView.hasMarkedText() }
+
+    func checkpoint(_ kind: EditHistory.Kind = .edit) {
+        historyTask?.cancel()
+        history?.checkpoint(text, as: kind)
+    }
+
+    func finishHistoryPreview(restore version: String?, previewed current: String) throws {
+        let compared = comparing; comparing = nil
+        guard let version else { return }
+        guard let session, compared === session, let history, !isRewriting, !leavePromptOpen,
+              current.utf8.elementsEqual(text.utf8), session.conflict == nil,
+              diskText()?.utf8.elementsEqual(session.diskText.utf8) == true else {
+            throw HistoryError.changed
+        }
+        try history.prepareRestore(current)
+        let edit = MarkdownEdit(range: NSRange(location: 0, length: current.utf16.count), replacement: version, selection: NSRange(location: 0, length: 0))
+        guard editor.textView.apply(edit, actionName: "恢复历史版本") else { throw HistoryError.changed }
+        history.didRestore(version)
+        previewTopLine = 0; preview.scrollToLine(0)
+    }
+
+    private enum HistoryError: LocalizedError {
+        case changed
+        var errorDescription: String? { "文档已变化或存在存储冲突。请检查当前内容后重新打开编辑历史。" }
     }
 
     private var canEditDocument: Bool { session != nil && editor.textView.isEditable && !isRewriting && !isComparing && !leavePromptOpen && view.window?.attachedSheet == nil }
@@ -307,7 +352,9 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
         guard !truncated, !result.isEmpty, isCurrent(target) else { return false }
         let edit = MarkdownEdit(range: target.range, replacement: result, selection: NSRange(location: target.range.location, length: target.selection ? result.utf16.count : 0))
         applyingRewrite = true; defer { applyingRewrite = false }
+        checkpoint(.edit)
         guard editor.textView.apply(edit, actionName: "AI 改写") else { return false }
+        checkpoint(.rewrite)
         if !target.selection { previewTopLine = 0; preview.scrollToLine(0) }; return true
     }
 
@@ -319,6 +366,14 @@ final class DocumentViewController: NSViewController, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         isDirty = true; preview.update(editor.string); if mode == .split, fileURL != nil { preview.highlightLine(editor.caretLine) }
+        if history != nil && !autosaveWhileTyping {
+            historyTask?.cancel()
+            historyTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self, self.isDirty, !self.editor.textView.hasMarkedText() else { return }
+                self.checkpoint()
+            }
+        }
         if autosaveWhileTyping { autosaveWork?.cancel(); let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.saveIfNeeded() } }; autosaveWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w) }
     }
     func textViewDidChangeSelection(_ notification: Notification) {

@@ -2,7 +2,7 @@
 # config-file = ["secrets.toml", "?styles.toml"]
 
 # ───── 显示 ─────
-mode = "last"              # 打开文档时的模式：last 沿用上次 / read 阅读 / split 对照 / source 源码
+mode = "last"              # 打开文档时的模式：last 单文件阅读，文件夹沿用上次 / read 阅读 / split 对照 / source 源码
 appearance = "system"      # 外观：system 跟随系统 / light 浅色 / dark 深色。导出和打印始终用浅色
 zoom = 1.0                 # 整体缩放，取 0.75 0.85 0.92 1 1.1 1.2 1.35 1.5 1.75 2 之一
 editor-font-size = 15      # 编辑区字号，11–28

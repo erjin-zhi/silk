@@ -3,36 +3,66 @@ import AppKit
 @MainActor
 final class DiffSheet: NSViewController {
     enum Choice { case close, keepMine, loadDisk }
-    private let fileName: String, disk: String?, mine: String, base: URL, onChoice: (Choice) -> Void, scroll = NSScrollView()
+    private enum Purpose {
+        case disk((Choice) -> Void)
+        case history(String, (Bool) -> Void)
+    }
+    private let fileName: String, content: RenderedComparison.Content, purpose: Purpose, scroll = NSScrollView()
+    private var emptyDiff = "没有差异"
     private(set) var lines: [LineDiff.Line] = []
     let textView = NSTextView(), comparison = RenderedComparison(frame: .zero)
     let display = NSSegmentedControl(labels: ["排版对比", "源码差异"], trackingMode: .selectOne, target: nil, action: nil)
 
     init(fileName: String, disk: String?, mine: String, base: URL, onChoice: @escaping (Choice) -> Void) {
-        self.fileName = fileName; self.disk = disk; self.mine = mine; self.base = base; self.onChoice = onChoice
+        self.fileName = fileName; purpose = .disk(onChoice)
+        content = .init(before: disk, after: mine, base: base, titles: ["磁盘版本", "我的修改"])
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(fileName: String, historical: String, versionLabel: String, current: String, base: URL, onRestore: @escaping (Bool) -> Void) {
+        self.fileName = fileName; purpose = .history(versionLabel, onRestore)
+        content = .init(before: historical, after: current, base: base, titles: ["历史版本", "当前内容"])
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        lines = LineDiff.lines(old: disk ?? "", new: mine)
+        lines = LineDiff.lines(old: content.before ?? "", new: content.after)
         let (added, removed) = LineDiff.stats(lines), changed = added + removed > 0
-        let title = makeLabel("「\(fileName)」与磁盘上的版本", size: 15, weight: .semibold); title.lineBreakMode = .byTruncatingMiddle
-        let sub = makeLabel(disk == nil ? "磁盘上的文件已被删除或移走，下面是编辑器里的全部内容" : changed ? "新增 \(added) 行，删除 \(removed) 行" : "编辑器里的内容和磁盘上的文件一致", size: 12, color: .secondaryLabelColor)
+        let title = makeLabel(size: 15, weight: .semibold); title.lineBreakMode = .byTruncatingMiddle
+        let sub = makeLabel(size: 12, color: .secondaryLabelColor)
+        let close = NSButton(title: "关闭", target: self, action: #selector(closeTapped)); close.keyEquivalent = "\u{1b}"
+        let load = NSButton(title: "载入磁盘版本", target: self, action: #selector(loadTapped))
+        let buttons = makeStack([display, NSView(), close, load])
+        switch purpose {
+        case .disk:
+            let missing = content.before == nil
+            if missing { emptyDiff = "（空文档）" }
+            title.stringValue = "「\(fileName)」与磁盘上的版本"
+            sub.stringValue = missing ? "磁盘上的文件已被删除或移走，下面是编辑器里的全部内容" : changed ? "新增 \(added) 行，删除 \(removed) 行" : "编辑器里的内容和磁盘上的文件一致"
+            load.isEnabled = !missing && changed; load.toolTip = "放弃编辑器里的修改，换成磁盘上的内容"
+            let keep = NSButton(title: missing ? "重新存储" : "存储我的修改", target: self, action: #selector(keepTapped))
+            keep.isEnabled = missing || changed; keep.keyEquivalent = "\r"; keep.toolTip = "用编辑器里的内容覆盖磁盘上的文件"
+            buttons.addArrangedSubview(keep)
+        case .history(let label, _):
+            title.stringValue = "「\(fileName)」编辑历史 · \(label)"
+            close.title = "取消"; load.title = "恢复此版本"; load.keyEquivalent = "\r"
+            // 按行比较会忽略换行符差异，历史仍应允许恢复原文。
+            load.isEnabled = changed || content.before?.utf8.elementsEqual(content.after.utf8) == false
+            if !changed && load.isEnabled { emptyDiff = "仅换行符或字符表示不同" }
+            let summary = changed ? "与历史版本相比，当前内容新增 \(added) 行，删除 \(removed) 行" : emptyDiff
+            sub.stringValue = load.isEnabled ? "\(summary)。恢复后可撤销。" : "当前内容与历史版本一致"
+        }
 
         textView.isEditable = false; textView.isSelectable = true; textView.isRichText = true; textView.drawsBackground = true
         textView.backgroundColor = .textBackgroundColor; textView.textContainerInset = NSSize(width: 0, height: 8)
         textView.isVerticallyResizable = true; textView.isHorizontallyResizable = false; textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true; textView.setAccessibilityLabel("差异")
         scroll.documentView = textView; scroll.hasVerticalScroller = true; scroll.borderType = .lineBorder; scroll.isHidden = true
-        comparison.show(.init(before: disk, after: mine, base: base, titles: ["磁盘版本", "我的修改"]))
+        comparison.show(content)
         display.selectedSegment = 0; display.target = self; display.action = #selector(displayChanged)
 
-        let close = NSButton(title: "关闭", target: self, action: #selector(closeTapped)); close.keyEquivalent = "\u{1b}"
-        let loadDisk = NSButton(title: "载入磁盘版本", target: self, action: #selector(loadDiskTapped)); loadDisk.isEnabled = disk != nil && changed; loadDisk.toolTip = "放弃编辑器里的修改，换成磁盘上的内容"
-        let keep = NSButton(title: disk == nil ? "重新存储" : "存储我的修改", target: self, action: #selector(keepTapped)); keep.isEnabled = disk == nil || changed; keep.keyEquivalent = "\r"; keep.toolTip = "用编辑器里的内容覆盖磁盘上的文件"
-
-        let header = makeStack([title, sub], .vertical, alignment: .leading, spacing: 2), buttons = makeStack([display, NSView(), close, loadDisk, keep])
+        let header = makeStack([title, sub], .vertical, alignment: .leading, spacing: 2)
         let root = NSView(frame: NSRect(origin: .zero, size: RenderedComparison.sheetSize))
         for v in [header, scroll, comparison, buttons] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         comparison.pin(to: scroll)
@@ -47,7 +77,7 @@ final class DiffSheet: NSViewController {
 
     @objc private func displayChanged() {
         let src = display.selectedSegment == 1; comparison.isHidden = src; scroll.isHidden = !src
-        if src && textView.string.isEmpty { textView.textStorage?.setAttributedString(Self.render(lines, empty: disk == nil ? "（空文档）" : "没有差异")) }
+        if src && textView.string.isEmpty { textView.textStorage?.setAttributedString(Self.render(lines, empty: emptyDiff)) }
     }
 
     static func render(_ lines: [LineDiff.Line], empty: String = "没有差异") -> NSAttributedString {
@@ -77,8 +107,16 @@ final class DiffSheet: NSViewController {
         return out
     }
 
-    private func finish(_ c: Choice) { dismiss(nil); onChoice(c) }
-    @objc private func closeTapped() { finish(.close) }
-    @objc private func keepTapped() { finish(.keepMine) }
-    @objc private func loadDiskTapped() { finish(.loadDisk) }
+    @objc private func closeTapped() {
+        dismiss(nil)
+        switch purpose { case .disk(let choose): choose(.close); case .history(_, let restore): restore(false) }
+    }
+    @objc private func loadTapped() {
+        dismiss(nil)
+        switch purpose { case .disk(let choose): choose(.loadDisk); case .history(_, let restore): restore(true) }
+    }
+    @objc private func keepTapped() {
+        guard case .disk(let choose) = purpose else { return }
+        dismiss(nil); choose(.keepMine)
+    }
 }

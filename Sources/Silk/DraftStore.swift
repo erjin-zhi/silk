@@ -2,6 +2,7 @@ import Foundation
 
 struct DraftStore {
     let directory: URL
+    var historyRoot: URL { directory.deletingLastPathComponent().appending(path: "History", directoryHint: .isDirectory) }
     static let fileName = "未命名.md"
     static let standard = DraftStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Silk/Drafts", directoryHint: .isDirectory))
 
@@ -22,7 +23,11 @@ struct DraftStore {
         return folders.map { $0.appending(path: Self.fileName) }.filter { FileManager.default.fileExists(atPath: $0.path) }.sorted { created($0) < created($1) }
     }
 
-    static func isEmpty(_ url: URL) -> Bool { (try? TextFile.read(url).text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ?? false }
+    static func isEmpty(_ url: URL) -> Bool {
+        let history = url.deletingLastPathComponent().appending(path: ".history")
+        guard !EditHistory(file: url, root: history, text: "").hasVersions else { return false }
+        return (try? TextFile.read(url).text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ?? false
+    }
 
     static func suggestedName(for text: String) -> String {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }, title: String?
