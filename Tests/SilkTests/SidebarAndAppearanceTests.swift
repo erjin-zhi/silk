@@ -5,6 +5,39 @@ import WebKit
 
 @MainActor
 @Suite(.serialized) struct SidebarAndAppearanceTests {
+    @Test func 首次启动侧栏保持紧凑_调整窗口后保留手动宽度() async throws {
+        let key = "NSSplitView Subview Frames SilkSidebar", defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        defaults.removeObject(forKey: key)
+        let env = DraftAndLaunchTests.Env(), app = env.app()
+        defer { app.windows.forEach { $0.window?.close() } }
+        app.restoreLastSession()
+        let draft = try #require(app.windows.first)
+        let window = try #require(draft.window)
+        let split = try #require(draft.contentViewController as? NSSplitViewController)
+        let sidebar = try #require(split.splitViewItems.first?.viewController.view)
+        window.layoutIfNeeded()
+        #expect(abs(sidebar.frame.width - 224) <= 1)
+        let create = try #require(sidebar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "新建" })
+        #expect(create.imagePosition == .imageLeading)
+        window.setContentSize(NSSize(width: 1450, height: 780))
+        window.layoutIfNeeded()
+        #expect(abs(sidebar.frame.width - 224) <= 1)
+        split.splitView.setPosition(315, ofDividerAt: 0)
+        window.setContentSize(NSSize(width: 1150, height: 720))
+        window.layoutIfNeeded()
+        #expect(abs(sidebar.frame.width - 315) <= 1)
+        // AppKit 在下一轮事件循环保存分栏位置。
+        for _ in 0..<50 where defaults.object(forKey: key) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        window.close()
+        app.newDraft(nil)
+        let next = try #require(app.windows.first)
+        next.window?.layoutIfNeeded()
+        let restored = try #require(next.contentViewController?.children.first as? SidebarViewController)
+        #expect(abs(restored.view.frame.width - 315) <= 1)
+    }
+
     @Test func 修改时间的显示() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!

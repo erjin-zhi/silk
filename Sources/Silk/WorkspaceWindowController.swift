@@ -22,6 +22,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     lazy var chooseExportLocation: (String, @escaping (URL) -> Void) -> Void = { [weak self] e, d in self?.showExportPanel(extension: e, d) }
 
     static let frameAutosaveName = "SilkWindow"
+    // 为「最近打开」「新建」和两侧间距留足空间，已有的文件夹布局仍由 AppKit 恢复。
+    private static let initialSidebarWidth: CGFloat = 224
     private static let modeItem = NSToolbarItem.Identifier("mode"), historyItem = NSToolbarItem.Identifier("editHistory"), quickOpenItem = NSToolbarItem.Identifier("quickOpen"), newDraftItem = NSToolbarItem.Identifier("newDraft")
 
     static func centerOnScreen(_ window: NSWindow) {
@@ -53,7 +55,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         // 单文件的临时收起状态不能写进文件夹窗口共用的布局。
         if !isSingleFile { splitController.splitView.autosaveName = "SilkSidebar" }
         window.contentViewController = splitController; window.setContentSize(NSSize(width: 1180, height: 780))
-        if isSingleFile || !hasSaved { splitController.splitView.setPosition(250, ofDividerAt: 0) }
+        if isSingleFile || !hasSaved { splitController.splitView.setPosition(Self.initialSidebarWidth, ofDividerAt: 0) }
         if presentation.collapsesSidebar { sidebarItem.isCollapsed = true }
 
         let toolbar = NSToolbar(identifier: "SilkToolbar"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
