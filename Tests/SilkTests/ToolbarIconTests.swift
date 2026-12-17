@@ -8,7 +8,9 @@ import Testing
         for icon in ToolbarIcon.allCases {
             let frames = icon.frames
             #expect(frames.count > 1)
-            #expect(frames.first === icon.image)
+            #expect(icon.image.isTemplate)
+            #expect(icon.image === icon.image)
+            #expect(frames.first?.tiffRepresentation != icon.image.tiffRepresentation)
             #expect(frames.allSatisfy { $0.isTemplate && $0.size == icon.image.size && $0.accessibilityDescription == icon.image.accessibilityDescription })
             #expect(frames.contains { $0.tiffRepresentation != icon.image.tiffRepresentation })
         }
@@ -30,6 +32,7 @@ import Testing
         let controller = try #require(app.windows.first), window = try #require(controller.window)
         window.layoutIfNeeded()
         controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+        controller.docView.setMode(.split, remember: false)
         let toolbar = try #require(window.toolbar)
         let group = try #require(toolbar.items.compactMap { $0 as? NSToolbarItemGroup }.first)
         let recent = try #require(toolbar.items.compactMap { $0 as? NSMenuToolbarItem }.first)
@@ -44,6 +47,8 @@ import Testing
         #expect(trackers(in: root).count == bindings.count)
         let picker = try #require(bindings.first { $0.control is NSSegmentedControl })
         let segments = try #require(picker.control as? NSSegmentedControl)
+        #expect(selection == 1)
+        #expect(segments.image(forSegment: 1) === ToolbarIcon.split.frames[0])
         let clock = try #require(bindings.first { ($0.control as? NSButton)?.image === ToolbarIcon.recent.image })
         let button = try #require(clock.control as? NSButton)
         func point(_ n: Int) -> NSPoint {

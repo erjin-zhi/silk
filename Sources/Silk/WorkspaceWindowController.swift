@@ -225,7 +225,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     @objc func editorFontReset(_ s: Any?) { docView.changeEditorFontSize(by: 0) }
     @objc func quickOpen(_ s: Any?) { if let window { quickOpenPanel.show(over: window, files: workspace.files, workspace: workspace) { [weak self] in self?.openFile($0) } } }
     @objc private func modeChanged(_ s: NSToolbarItemGroup) { docView.setMode([.read, .split, .source][max(0, s.selectedIndex)]) }
-    private func updateModeControl(_ mode: ViewMode) { modeGroup?.selectedIndex = [ViewMode.read, .split, .source].firstIndex(of: mode) ?? 0 }
+    private func updateModeControl(_ mode: ViewMode) {
+        modeGroup?.selectedIndex = [ViewMode.read, .split, .source].firstIndex(of: mode) ?? 0
+        toolbarHovers.forEach { $0.refreshSelection() }
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {

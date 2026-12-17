@@ -28,6 +28,15 @@ h1, h2, h3, h4, h5, h6 { margin: 1.6em 0 0.6em; line-height: 1.3; font-weight: 6
 h1 { font-size: 2em; font-weight: 700; letter-spacing: -0.02em; }
 h2 { font-size: 1.5em; padding-bottom: 0.3em; border-bottom: 1px solid var(--line); }
 h3 { font-size: 1.25em; } h4 { font-size: 1.05em; } h5, h6 { font-size: 0.95em; color: var(--text-2); }
+/* 只调整应用内的阅读与对照视图，沿用打印和导出的排版。 */
+@media screen {
+  #content:not(.comparison) h1 { font-size: 1.75em; font-weight: 600; }
+  #content:not(.comparison) h2 { font-size: 1.35em; font-weight: 600; }
+  #content:not(.comparison) :is(h1, h2) strong { font-weight: inherit; }
+}
+@media screen and (prefers-color-scheme: light) and (prefers-contrast: no-preference) {
+  #content:not(.comparison) { color: #333; }
+}
 p, ul, ol, dl, table, pre, blockquote, details, .code-block, .callout { margin: 0 0 1em; }
 a { color: var(--link); text-decoration: none; } a:hover { text-decoration: underline; text-underline-offset: 2px; }
 a.wikilink { border-bottom: 1px dashed color-mix(in srgb, var(--link) 50%, transparent); }

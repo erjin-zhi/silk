@@ -5,25 +5,36 @@ final class MarkdownHighlighter {
     private(set) var fontSize: CGFloat, fontName: String
     struct Fence: Equatable { var start: Int; var close: Int?; var end: Int }
     private var fences: [Fence] = [], fullPassGeneration = 0, lineBuf = [unichar](repeating: 0, count: 512)
-    private var font = NSFont(), boldFont = NSFont(), italicFont = NSFont()
+    private var font = NSFont(), headingFont = NSFont(), boldFont = NSFont(), italicFont = NSFont()
     private(set) var baseAttributes: [NSAttributedString.Key: Any] = [:]
     let paragraphStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.lineHeightMultiple = 1.18; s.paragraphSpacing = 2; return s }()
 
     init(fontSize: CGFloat, fontName: String = "") { self.fontSize = fontSize; self.fontName = fontName; makeFonts() }
     func setFont(size: CGFloat, name: String) { fontSize = size; fontName = name; makeFonts() }
 
+    private static let textColor = NSColor(name: nil) { appearance in
+        guard appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) == .aqua else { return .labelColor }
+        return NSColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1)
+    }
+
     private func makeFonts() {
         let m = NSFontManager.shared
-        if !fontName.isEmpty, let c = NSFont(name: fontName, size: fontSize) { font = c; boldFont = m.convert(c, toHaveTrait: .boldFontMask) }
-        else { font = .monospacedSystemFont(ofSize: fontSize, weight: .regular); boldFont = .monospacedSystemFont(ofSize: fontSize, weight: .bold) }
+        if !fontName.isEmpty, let c = NSFont(name: fontName, size: fontSize) {
+            font = c; boldFont = m.convert(c, toHaveTrait: .boldFontMask); headingFont = boldFont
+        } else {
+            font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            headingFont = .monospacedSystemFont(ofSize: fontSize, weight: .medium)
+            boldFont = .monospacedSystemFont(ofSize: fontSize, weight: .bold)
+        }
         italicFont = m.convert(font, toHaveTrait: .italicFontMask)
-        baseAttributes = [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraphStyle]
+        baseAttributes = [.font: font, .foregroundColor: Self.textColor, .paragraphStyle: paragraphStyle]
     }
 
     private static func re(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p, options: [.anchorsMatchLines]) }
     private static let listMarker = re(#"^[ \t]*([-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\][ \t])?"#), bold = re(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
     private static let italic = re(#"(?<![*_\w])([*_])(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![*_\w])"#), strike = re(#"~~(?=\S)(.+?)(?<=\S)~~"#)
     private static let code = re(#"(`+)(?!`)(.+?)(?<!`)\1(?!`)"#), link = re(#"(!?\[)([^\]\n]*)(\]\([^)\n]*\))"#)
+    private static let tableDivider = re(#"^\|(?:[ \t]*:?-+:?[ \t]*\|)+$"#)
     private static let wiki = re(#"!?\[\[[^\]\n]+\]\]"#), autolink = re(#"<?https?://[^\s<>)]+>?"#), html = re(#"</?[A-Za-z][^>\n]*>"#), math = re(#"\$[^$\n]+\$|\\\(.+?\\\)"#)
 
     func highlightAll(_ storage: NSTextStorage, insideEdit: Bool = false) {
@@ -103,7 +114,7 @@ final class MarkdownHighlighter {
         if lineBuf[0] == 0x23 {
             var h = 1; while h < len && h < 6 && lineBuf[h] == 0x23 { h += 1 }
             if h < len && (lineBuf[h] == 0x20 || lineBuf[h] == 0x09) {
-                storage.addAttribute(.font, value: boldFont, range: content); storage.addAttribute(.foregroundColor, value: marker, range: NSRange(location: base, length: h)); return
+                storage.addAttribute(.font, value: headingFont, range: content); storage.addAttribute(.foregroundColor, value: marker, range: NSRange(location: base, length: h)); return
             }
         }
         var mask: UInt16 = 0, first: unichar = 0, firstIdx = 0
@@ -111,6 +122,7 @@ final class MarkdownHighlighter {
             let c = lineBuf[i]; if first == 0 && c != 0x20 && c != 0x09 { first = c; firstIdx = i }
             switch c { case 0x2A, 0x5F: mask |= 1; case 0x7E: mask |= 2; case 0x60: mask |= 4; case 0x5B: mask |= 8; case 0x3C: mask |= 16; case 0x3A: mask |= 32; case 0x24, 0x5C: mask |= 64; default: break }
         }
+        if first == 0x7C && firstIdx <= 3 { styleTableRow(storage, ns, base: base, start: firstIdx, len: len) }
         if (first == 0x2D || first == 0x2A || first == 0x5F) && firstIdx <= 3 && len >= 3 {
             var cnt = 0, ok = true
             for i in firstIdx..<len { let c = lineBuf[i]; if c == first { cnt += 1 } else if c != 0x20 && c != 0x09 { ok = false; break } }
@@ -149,6 +161,30 @@ final class MarkdownHighlighter {
         if mask & 32 != 0 { for m in Self.autolink.matches(in: s, range: r) { storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: off(m.range)) } }
         if mask & 64 != 0 { for m in Self.math.matches(in: s, range: r) { storage.addAttribute(.foregroundColor, value: NSColor.systemPurple, range: off(m.range)) } }
         if mask & 4 != 0 { for m in Self.code.matches(in: s, range: r) { let mr = off(m.range); storage.addAttributes([.font: font, .foregroundColor: NSColor.systemPink], range: mr); storage.removeAttribute(.strikethroughStyle, range: mr) } }
+    }
+
+    // 只处理有首尾竖线的行，避免把正文中的管道符当成表格。行内代码、链接等稍后覆盖。
+    private func styleTableRow(_ storage: NSTextStorage, _ ns: NSString, base: Int, start: Int, len: Int) {
+        var last = len - 1
+        while last > start && (lineBuf[last] == 0x20 || lineBuf[last] == 0x09) { last -= 1 }
+        guard last > start + 1, lineBuf[last] == 0x7C else { return }
+        func escaped(_ i: Int) -> Bool {
+            var j = i
+            while j > start && lineBuf[j - 1] == 0x5C { j -= 1 }
+            return (i - j) % 2 == 1
+        }
+        guard !escaped(last) else { return }
+        let row = NSRange(location: base + start, length: last - start + 1)
+        var first = start + 1
+        while first < last && (lineBuf[first] == 0x20 || lineBuf[first] == 0x09) { first += 1 }
+        if (lineBuf[first] == 0x2D || lineBuf[first] == 0x3A),
+           Self.tableDivider.firstMatch(in: ns.substring(with: row), range: NSRange(location: 0, length: row.length)) != nil {
+            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: row)
+            return
+        }
+        for i in start...last where lineBuf[i] == 0x7C && !escaped(i) {
+            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: NSRange(location: base + i, length: 1))
+        }
     }
 
     private func fence(containing loc: Int) -> Fence? {

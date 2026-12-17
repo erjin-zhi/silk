@@ -19,7 +19,21 @@ enum ToolbarIcon: CaseIterable {
     }
 
     private static var cache: [ToolbarIcon: [NSImage]] = [:]
-    var image: NSImage { frames[0] }
+    private static var restingImages: [ToolbarIcon: NSImage] = [:]
+    // 模板图只读透明度。常态淡一些，悬停和选中时恢复原始笔画。
+    var image: NSImage {
+        if let resting = Self.restingImages[self] { return resting }
+        let first = frames[0]
+        guard frames.count > 1 else { return first }
+        let resting = NSImage(size: first.size, flipped: false) { rect in
+            first.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.67)
+            return true
+        }
+        resting.isTemplate = true
+        resting.accessibilityDescription = first.accessibilityDescription
+        Self.restingImages[self] = resting
+        return resting
+    }
     var frames: [NSImage] {
         if let images = Self.cache[self] { return images }
         let (name, symbol, label) = asset
@@ -72,13 +86,15 @@ final class IconHover: NSResponder {
             } else if let button = view as? NSButton,
                       let icon = [ToolbarIcon.sidebar, .recent, .search, .newDraft].first(where: { $0.image === button.image }) {
                 result.append(IconHover(button, icons: [icon]))
-            } else if let picker = view as? NSSegmentedControl, picker.segmentCount == 3, picker.image(forSegment: 0) === ToolbarIcon.read.image {
+            } else if let picker = view as? NSSegmentedControl, picker.segmentCount == 3,
+                      picker.image(forSegment: 0) === ToolbarIcon.read.image || picker.image(forSegment: 0) === ToolbarIcon.read.frames[0] {
                 result.append(IconHover(picker, icons: [.read, .split, .source]))
             } else {
                 view.subviews.forEach(visit)
             }
         }
         visit(toolbar)
+        result.forEach { $0.refreshSelection() }
         for old in existing where !result.contains(where: { $0 === old }) {
             old.stop()
             if let control = old.control, let area = control.trackingAreas.first(where: { $0.owner === old }) {
@@ -126,10 +142,20 @@ final class IconHover: NSResponder {
         if let picker = control as? NSSegmentedControl, index < picker.segmentCount { picker.setImage(image, forSegment: index) }
     }
 
+    func refreshSelection() {
+        guard let picker = control as? NSSegmentedControl else { return }
+        for i in icons.indices where i != hovered && i < picker.segmentCount {
+            let image = picker.isSelected(forSegment: i) ? icons[i].frames[0] : icons[i].image
+            if picker.image(forSegment: i) !== image { picker.setImage(image, forSegment: i) }
+        }
+    }
+
     func stop() {
         playback?.cancel()
         playback = nil
-        if let hovered { display(icons[hovered].image, at: hovered) }
+        guard let index = hovered else { return }
         hovered = nil
+        if control is NSSegmentedControl { refreshSelection() }
+        else { display(icons[index].image, at: index) }
     }
 }

@@ -28,7 +28,7 @@ async function exportIcons() {
     const page = await browser.newPage()
     for (const name of icons) {
       const icon = require('kubai-icons/line/icons/' + name).default
-      const markup = toSvg(icon, { size: 48, strokeWidth: 1.75, variant: 'outline', color: '#000' })
+      const markup = toSvg(icon, { size: 42, strokeWidth: 1.5, variant: 'outline', color: '#000' })
       const { png, count } = await page.evaluate(async ({ markup, fx, motion }) => {
         const { attach } = await import('data:text/javascript;base64,' + motion)
         document.body.innerHTML = markup
@@ -45,7 +45,9 @@ async function exportIcons() {
           const image = new Image()
           image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML)
           await image.decode()
-          context.drawImage(image, i * 48, 0)
+          // 21 pt 图标居中放进 24 pt 模板，保持按钮布局和点击区域不变。
+          const inset = (canvas.height - image.naturalWidth) / 2
+          context.drawImage(image, i * 48 + inset, inset)
         }
         return { png: canvas.toDataURL().split(',')[1], count }
       }, { markup, fx: icon.line.fx, motion })
