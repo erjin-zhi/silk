@@ -176,6 +176,36 @@ import Testing
         return try #require(view.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "closeDocument" })
     }
 
+    @Test func 隐藏文件夹树时已打开列表填满侧栏_底部按钮保持自然高度() throws {
+        let sidebar = SidebarViewController()
+        let view = sidebar.view
+        let create = try #require(view.subviews.compactMap { $0 as? NSButton }.first { $0.title == "新建" })
+        let recent = try #require(view.subviews.compactMap { $0 as? NSGlassEffectView }.first { $0.contentView is NSPopUpButton })
+        let lists = view.subviews.compactMap { $0 as? NSScrollView }
+        let files = try #require(lists.first { $0.documentView?.identifier?.rawValue == "openDocuments" })
+        let folder = try #require(lists.first { $0.documentView is NSOutlineView })
+        let items = (0..<4).map { _ in NSObject() }
+        let documents = items.enumerated().map { index, item in
+            SidebarViewController.OpenDocument(id: ObjectIdentifier(item), title: "文档\(index)", url: nil, isDraft: index < 2)
+        }
+        for size in [NSSize(width: 420, height: 1050), NSSize(width: 180, height: 360)] {
+            view.setFrameSize(size)
+            for showFolder in [false, true, false] {
+                sidebar.setOpenDocuments(documents, current: documents.last?.id, showFolder: showFolder)
+                view.layoutSubtreeIfNeeded()
+                #expect(abs(create.frame.height - create.intrinsicContentSize.height) <= 1)
+                #expect(abs(recent.frame.height - create.intrinsicContentSize.height) <= 1)
+                if showFolder {
+                    #expect(files.frame.height <= size.height * 0.4)
+                    #expect(folder.frame.height > 0)
+                } else {
+                    #expect(files.frame.height > size.height / 2)
+                    #expect(folder.frame.height == 0)
+                }
+            }
+        }
+    }
+
     @Test func 从侧栏切换会展开目标侧栏并高亮对应文件_关闭一份后两边同步() throws {
         let env = DraftAndLaunchTests.Env(), app = env.app()
         defer { app.windows.forEach { $0.window?.close() } }

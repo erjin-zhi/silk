@@ -63,6 +63,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         newButtonHover = IconHover(newButton, icons: [.sidebarDraft])
         newButton.imagePosition = .imageLeading; newButton.imageHugsTitle = true; newButton.bezelStyle = .glass; newButton.controlSize = .large
         newButton.toolTip = "新建草稿（⌘N）"; newButton.target = self; newButton.action = #selector(newTapped)
+        newButton.setContentHuggingPriority(.required, for: .vertical)
         newButton.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(newButton)
 
         configureSections()
@@ -228,8 +229,16 @@ extension SidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
         documentHeadingHeight.constant = documentHeading.isHidden ? 0 : 30
         folderHeadingHeight.constant = folderHeading.isHidden ? 0 : 30
         scroll.isHidden = !showFolder; emptyLabel.isHidden = !showFolder || !folderEmpty
-        if showFolder { hideFolder.isActive = false; documentLimit.isActive = true }
-        else { documentLimit.isActive = false; hideFolder.isActive = true }
+        // 只有目录树可见时才按行数限制列表高度；隐藏后由列表占满底部按钮上方的空间。
+        if folderVisible != showFolder {
+            if showFolder {
+                hideFolder.isActive = false
+                NSLayoutConstraint.activate([documentHeight, documentLimit])
+            } else {
+                NSLayoutConstraint.deactivate([documentHeight, documentLimit])
+                hideFolder.isActive = true
+            }
+        }
 
         updatingDocuments = true
         defer { updatingDocuments = false }
