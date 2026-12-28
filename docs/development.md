@@ -33,9 +33,12 @@ scripts/build-app.sh
 
 发版步骤：
 
-1. 修改 `Resources/Info.plist` 的 `CFBundleShortVersionString` 并提交（构建号取提交数，须比上一版大）。
-2. 可选：在 `build.nosync/release/` 放一份 `Silk-<版本>.md`，作为更新说明。
-3. 运行 `scripts/release.sh` 生成签名后的 zip 和 `appcast.xml`；确认无误后运行 `scripts/release.sh --publish`，通过 `gh` 创建 `v<版本>` Release 并上传文件。
+1. 同步修改 `Resources/Info.plist` 和 `Resources/QuickLook/Info.plist` 中的 `CFBundleShortVersionString`，通过测试后提交。构建号取 Git 提交数，须比上一版大。
+2. 将更新说明放在 `build.nosync/release/Silk-<版本>.md`，运行 `scripts/release.sh` 生成 ZIP 和带有更新签名的 `appcast.xml`。在产物目录用 `shasum -a 256` 对本次 ZIP 计算摘要，保存到 `SHA256SUMS.txt`。
+3. 解压 ZIP，核对主应用和 Quick Look 扩展的版本、签名与实际运行效果。确认更新源中的版本、下载地址和文件大小正确，再推送对应提交和 `v<版本>` 标签。
+4. 用 `gh release create --draft --verify-tag` 创建草稿，上传已验证的 ZIP、`appcast.xml` 和 `SHA256SUMS.txt`，用 `--notes-file` 指定更新说明。核对附件摘要后发布为最新正式版，再从上一版检查更新。
+
+`scripts/release.sh --publish` 会重新构建并上传 ZIP 和更新源，不包含校验文件。需要发布已验证的产物时，请沿用上面的草稿流程。
 
 `build.nosync/release/` 保存历次 zip 和 appcast，不要删除。换电脑发版前先导出私钥备份：
 
@@ -46,7 +49,7 @@ scripts/build-app.sh
 ## 测试
 
 ```bash
-swift test --scratch-path .build.nosync
+swift test --no-parallel --scratch-path .build.nosync
 npm --prefix web test
 ```
 
