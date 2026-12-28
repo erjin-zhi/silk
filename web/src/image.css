@@ -52,6 +52,10 @@ pre, .katex-display { overflow: visible; } pre { font-size: 0.8em; white-space: 
 .code-block, .callout { border-radius: 10px; } .callout { padding: 12px 18px; }
 table { display: table; width: 100%; overflow: visible; font-size: 0.9em; }
 th, td { padding: 9px 12px; border-width: 0 0 1px; min-width: 5.5em; } th { color: var(--heading); } tr:nth-child(2n) td { background: transparent; }
+/* Let prose yield space to indivisible values before scaling the table. */
+:is(th, td)[data-silk-atomic] { white-space: nowrap; }
+table:has(> :is(thead, tbody) > tr > :nth-child(5)) :is(th, td) { padding-inline: 7px; min-width: 3.5em; }
+:is(h2, h3, th, td) { text-wrap-style: pretty; }
 .katex-display { text-align: center; } img { height: auto; }
 
 [data-layout="report"] h1 { font-size: 1.82em; padding-bottom: 0.52em; border-bottom: 2px solid var(--accent); }

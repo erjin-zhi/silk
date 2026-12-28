@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import Testing
+import WebKit
 @testable import Silk
 
 @MainActor
@@ -15,6 +16,38 @@ import Testing
 
     private func document(_ body: String) -> String {
         HTMLExport.document(.init(html: body, title: "", math: false), fallbackTitle: "未命名")
+    }
+
+    @Test func reportKeepsNumericValuesTogetherAndWrapsDescriptions() async throws {
+        let html = document("""
+        <div class="blk"><table><tbody>
+        <tr><td>中台充值</td><td>用户通过微信购买新币的实付金额，未扣充值退款</td>
+        <td><strong>4,101.09 元</strong></td><td>4,678.89 元</td><td>−12.35%</td></tr>
+        <tr><td>小新商城</td><td>用户用新币支付商品款和运费，扣除退款后折算为人民币</td>
+        <td>折合 3,062.80 元</td><td>2,435.30 元</td><td>+25.77%</td></tr>
+        </tbody></table></div>
+        """)
+        let renderer = PrintRenderer()
+        let web = renderer.webView
+        web.setFrameSize(NSSize(width: 720, height: 900))
+        _ = try await renderer.load(html, template: template("新途径·汇报"), paginated: false)
+        let fits = try await web.evaluateJavaScript("""
+        (() => {
+          const table = document.querySelector('table');
+          const lines = cell => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return range.getBoundingClientRect().height / parseFloat(getComputedStyle(cell).lineHeight);
+          };
+          return table.getBoundingClientRect().width <= table.parentElement.clientWidth + 1 &&
+            [...table.rows].every(row => lines(row.cells[1]) > 1.2 &&
+              [...row.cells].slice(2).every(cell => lines(cell) <= 1.2));
+        })()
+        """)
+        #expect(fits as? Bool == true)
+        try await ImageExport.clearTemplate(from: web)
+        let remaining = try await web.evaluateJavaScript("document.querySelectorAll('[data-silk-atomic]').length")
+        #expect(remaining as? Int == 0)
     }
 
     @Test func shortDocumentFitsContentAndBothFormatsRoundTrip() async throws {

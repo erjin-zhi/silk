@@ -54,7 +54,7 @@ enum ImageExport {
     }
 
     @MainActor static func clearTemplate(from web: WKWebView) async throws {
-        _ = try await web.callAsyncJavaScript("document.getElementById('silk-tpl-style')?.remove(); const r = document.documentElement; delete r.dataset.layout; delete r.dataset.art; delete r.dataset.font; r.style.cssText = ''; for (const n of document.querySelectorAll('.image-header, .image-footer')) n.remove(); for (const g of document.querySelectorAll('.print-group')) g.replaceWith(...g.childNodes); for (const n of document.querySelectorAll('table, .katex-display')) n.style.zoom = ''; return true;", contentWorld: .defaultClient)
+        _ = try await web.callAsyncJavaScript("document.getElementById('silk-tpl-style')?.remove(); const r = document.documentElement; delete r.dataset.layout; delete r.dataset.art; delete r.dataset.font; r.style.cssText = ''; for (const c of document.querySelectorAll('[data-silk-atomic]')) c.removeAttribute('data-silk-atomic'); for (const n of document.querySelectorAll('.image-header, .image-footer')) n.remove(); for (const g of document.querySelectorAll('.print-group')) g.replaceWith(...g.childNodes); for (const n of document.querySelectorAll('table, .katex-display')) n.style.zoom = ''; return true;", contentWorld: .defaultClient)
     }
 
     @MainActor static func apply(_ template: ImageTemplate, to web: WKWebView, paginated: Bool = false, waitMedia: Bool = false) async throws -> Int {
@@ -82,6 +82,16 @@ enum ImageExport {
     if (paginated) for (const blk of [...main.querySelectorAll(':scope > .blk')].reverse()) {
       const next = blk.nextElementSibling; if (!next || blk === main.firstElementChild || (!blk.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6)') && !next.matches('.image-footer'))) continue;
       const g = document.createElement('div'); g.className = 'blk print-group'; blk.before(g); g.append(blk, next);
+    }
+    // Reserve intrinsic width for compact values before measuring table zoom.
+    // Keep arbitrary prose and long identifiers breakable.
+    const amount = /^(?:折合|约|≈)?[+−-]?[¥￥$€£]?[0-9][0-9,.]*(?:%|％|元|万元|亿元|新币|人|次|笔|件|个|张|份|秒|万|亿|个百分点|[KMGT]B?|ms|MiB|GB)?$/i;
+    const date = /^[0-9]{4}[-./][0-9]{1,2}[-./][0-9]{1,2}$/;
+    for (const cell of main.querySelectorAll('th,td')) {
+      const value = cell.textContent.replace(/\\s+/g, '');
+      const compact = value.length <= 20 && (amount.test(value) || date.test(value));
+      const label = value.length <= 5 && /^[一-鿿]+$/.test(value);
+      cell.toggleAttribute('data-silk-atomic', (compact || label) && !cell.querySelector('br,img,pre,table,.katex'));
     }
     for (const n of document.querySelectorAll('table, .katex-display')) {
       const p = n.parentElement, st = getComputedStyle(p), avail = p.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight), w = Math.max(n.offsetWidth, n.scrollWidth);
