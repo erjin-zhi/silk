@@ -1,0 +1,14 @@
+#!/bin/zsh
+set -eu
+if [[ "${1:-}" == --version && $# != 1 ]]; then exit 2; fi
+case "${1:-}" in
+  export|check|preview|templates|--version|--help|-h) ;;
+  *) echo 'Usage: silk --help' >&2; exit 2 ;;
+esac
+# Resolve symlinks before locating the app or the source tree.
+dir="${0:A:h}"
+if [[ "$dir" == */Contents/Resources/bin ]]; then
+  exec "$dir/../../MacOS/Silk" "$@"
+fi
+bin="$dir/../.build.nosync/debug"
+DYLD_FRAMEWORK_PATH="$bin" exec "$bin/Silk" "$@"

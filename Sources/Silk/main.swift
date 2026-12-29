@@ -1,5 +1,6 @@
 import AppKit
 
+SilkCLI.startIfNeeded()
 // 自定义的 NSDocumentController 必须在第一次访问 shared 之前创建。
 _ = SilkDocumentController()
 

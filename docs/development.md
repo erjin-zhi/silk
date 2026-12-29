@@ -51,6 +51,8 @@ scripts/build-app.sh
 ```bash
 swift test --no-parallel --scratch-path .build.nosync
 npm --prefix web test
+# 打包后，在图形登录会话中验证 CLI 和内置 Skill
+scripts/test-cli.sh build.nosync/Silk.app
 ```
 
 原生测试覆盖编码、保存与冲突、软链接、文件树、双链、草稿与恢复、文件夹搜索、差异对照、HTML / Word / 图片导出、模板加载、TOML 配置、环境变量读取、AI 流式响应及写回撤销等。首次运行前端测试前先执行 `npm --prefix web ci`。

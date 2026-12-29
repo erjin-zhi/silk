@@ -329,8 +329,18 @@ extension SidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
 
 @MainActor
 private final class RecentMenuGlass: NSGlassEffectView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // 窗口与系统外观一致时，首次挂载可能没有外观变化通知。
+        updateTint()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        updateTint()
+    }
+
+    private func updateTint() {
         // 文件名恰好滚到按钮标题下方时，给玻璃加一层随外观切换的底色。
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         tintColor = (dark ? NSColor.black : .white).withAlphaComponent(0.45)

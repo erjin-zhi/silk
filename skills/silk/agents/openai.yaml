@@ -1,0 +1,4 @@
+interface:
+  display_name: "Silk"
+  short_description: "用 Silk 检查 Markdown 报表排版，生成长图预览并导出文档"
+  default_prompt: "请用 $silk 检查这份 Markdown 周报的排版并导出 PNG 长图。"

@@ -21,7 +21,53 @@ brew trust erjin-zhi/tap # Homebrew 7+ 首次需要
 brew install --cask silk
 ```
 
-也可以前往 [GitHub Releases](https://github.com/erjin-zhi/silk/releases/latest) 手动下载压缩包，解压后将 `Silk.app` 拖入「应用程序」。安装后支持在「Silk → 检查更新…」自动更新。
+也可以前往 [GitHub Releases](https://github.com/erjin-zhi/silk/releases/latest) 手动下载压缩包，解压后将 `Silk.app` 拖入「应用程序」。应用内「检查更新…」只提供已通过 Sparkle 签名的版本。升级到 0.4.0 请手动下载安装包，或在 Homebrew 更新后运行 `brew upgrade --cask --greedy silk`。
+
+## 命令行与 AI Agent
+
+Silk 0.4.0 起，应用内置 CLI 和 [Silk Skill](skills/silk/SKILL.md)。在 macOS 登录会话中使用，无需编译源码。将下面的 PATH 设置放入 `~/.zshrc` 可让新终端也能使用。自定义安装时请替换应用路径。
+
+```sh
+export PATH="/Applications/Silk.app/Contents/Resources/bin:$PATH"
+silk --version
+silk templates
+printf '# 本周进展\n\n已完成第一轮测试。\n' | silk export --stdin -o 周报.png
+```
+
+### 从排版检查到交付
+
+在 Markdown 所在目录执行。使用 `silk templates --json` 查询模板的 name、layout、font、decoration。省略模板时使用配置，未配置时选列表首项。
+
+```sh
+silk check 周报.md --template 专业汇报
+silk preview 周报.md --template 专业汇报 -o 预览.png
+silk export 周报.md --template 专业汇报 -o 汇报.jpg
+silk export 周报.md --template 专业汇报 -o 汇报.pdf
+silk export 周报.md -o 汇报.docx
+silk export 周报.md -o 汇报.html
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `check` | 用 WebKit 检查横向溢出、数字和部分单位断行、长图高度。跨样式数字和标题孤字仍需目检 |
+| `preview` | 生成宽 360 像素的全长缩略图，支持 PNG 和 JPEG |
+| `export` | 按后缀生成 PNG、JPG/JPEG、单页 PDF、DOCX 或 HTML。PDF 高度上限为 14400 CSS 像素。DOCX 和 HTML 不接受模板 |
+
+三条命令均读取 UTF-8 文件，可将输入路径换成 `--stdin`。相对资源以输入文件所在目录为准，标准输入使用当前目录。仅处理可信文稿，引用的本地资源可能被嵌入导出文件。
+
+导出和预览成功时向标准输出写入绝对路径，默认拒绝覆盖，确认要替换时加 `--force`。退出码 0 表示成功，1 表示运行失败，2 表示参数有误，3 表示检查完成且有排版提示。运行错误写入标准错误，检查报告写入标准输出。
+
+### 安装 Silk Skill
+
+在使用 Codex 或 Claude Code 的项目里运行以下命令，按提示选择 Agent 和安装范围。此方式需要 Node.js 和 npx。
+
+```sh
+npx skills add erjin-zhi/silk --skill silk
+```
+
+也可以将 `/Applications/Silk.app/Contents/Resources/skills/silk` 整个文件夹复制到 `~/.codex/skills/` 或 `~/.claude/skills/`，重新打开会话。Skill 依赖本机 Silk 应用，单独安装 Skill 不会安装 CLI。
+
+> 请用 Silk 的专业汇报模板把周报.md 导出为 PNG 长图。先检查金额、百分比和标题换行，保留原稿，导出后核对图片。
 
 ## 功能亮点
 

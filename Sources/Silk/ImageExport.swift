@@ -23,7 +23,8 @@ enum ImageExport {
     }
 
     static let width = 720
-    private static let maxBitmapHeight = 32768, maxPageHeight = 14400
+    static let maxBitmapHeight = 32768
+    private static let maxPageHeight = 14400
     @MainActor private static var cachedImageCSS: (mtime: Date?, css: String)?
 
     static func scale(forHeight height: Int) throws -> Int {
@@ -33,7 +34,7 @@ enum ImageExport {
 
     @MainActor static func render(html: String, template: ImageTemplate) async throws -> CGImage {
         let (data, height) = try await layoutPDF(html: html, template: template, forBitmap: true)
-        return try await rasterize(data, height: height, scale: scale(forHeight: height))
+        return try await rasterize(data, height: height, scale: CGFloat(scale(forHeight: height)))
     }
 
     @MainActor static func layoutPDF(html: String, template: ImageTemplate, forBitmap: Bool = false) async throws -> (data: Data, height: Int) {
@@ -100,11 +101,11 @@ enum ImageExport {
     return Math.ceil(document.body.getBoundingClientRect().bottom);
     """
 
-    @concurrent private static func rasterize(_ data: Data, height: Int, scale: Int) async throws -> CGImage {
+    @concurrent static func rasterize(_ data: Data, height: Int, scale: CGFloat) async throws -> CGImage {
         try Task.checkCancellation()
         guard let provider = CGDataProvider(data: data as CFData), let doc = CGPDFDocument(provider), doc.numberOfPages > 0,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: width * scale, height: height * scale, bitsPerComponent: 8, bytesPerRow: 0,
+              let ctx = CGContext(data: nil, width: Int(CGFloat(width) * scale), height: Int(ceil(CGFloat(height) * scale)), bitsPerComponent: 8, bytesPerRow: 0,
                                   space: space, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { throw Failure.rendering }
         ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale)); ctx.setFillColor(gray: 1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         var y = CGFloat(height)
