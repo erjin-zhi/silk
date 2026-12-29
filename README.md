@@ -21,7 +21,7 @@ brew trust erjin-zhi/tap # Homebrew 7+ 首次需要
 brew install --cask silk
 ```
 
-也可以前往 [GitHub Releases](https://github.com/erjin-zhi/silk/releases/latest) 手动下载压缩包，解压后将 `Silk.app` 拖入「应用程序」。应用内「检查更新…」只提供已通过 Sparkle 签名的版本。升级到 0.4.0 请手动下载安装包，或在 Homebrew 更新后运行 `brew upgrade --cask --greedy silk`。
+也可以前往 [GitHub Releases](https://github.com/erjin-zhi/silk/releases/latest) 手动下载压缩包，解压后将 `Silk.app` 拖入「应用程序」。已安装 Silk 的用户可以通过「Silk → 检查更新…」升级，也可以运行 Homebrew 命令 `brew upgrade --cask --greedy silk`。
 
 ## 命令行与 AI Agent
 
